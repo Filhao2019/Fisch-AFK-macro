@@ -21,7 +21,10 @@ global SCREEN_W    := 1920          ; used only when AUTO_SIZE is false
 global SCREEN_H    := 1080
 global DPI_SCALE   := 1.00          ; Windows display scaling; 1.00 = 100%
 
-; --- Rod stats (from the rod's info card, bait and enchants included) ---
+; --- Rod ---
+global ROD         := "Lemonade Serenade"   ; plays this rod's own minigame. Needs the file with that
+                                    ; name in the rods folder; "" = normal reeling
+; From the rod's info card, bait and enchants included:
 global CONTROL     := 0.00          ; e.g. 0.15. Bar width = 30% + Control (then measured)
 
 ; --- Casting ---
@@ -52,7 +55,8 @@ global STALL_MS    := 15000         ; no progress in a phase for this long = res
 global SHAKE_MAX   := 40000         ; ms from the bobber landing to the reel bar, at most
 global MAX_RESETS  := 5             ; resets in a row without a fight = stop with a message
 global END_MS      := 700           ; fish marker gone this long = minigame over
-global CATCH_PAUSE := 2000          ; wait for the catch animation
+global CATCH_PAUSE := 2000          ; wait for the catch animation, at most. The script tries shorter
+                                    ; waits and goes back one step when a cast does not start
 global ROD_SLOT    := "1"           ; hotbar key, used to re-equip after a stall
 
 ; --- Log file (FischMacro.log next to the script: states, resets, learned delay) ---
@@ -69,7 +73,8 @@ global C_SHAKE := 0xFFFFFF, T_SHAKE := 1
 global C_FISH  := 0x434B5B, T_FISH  := 4     ; fish marker
 ; Control bar looks: bar colour, tolerance, colour of the arrow on it, tolerance. The one on
 ; screen is picked at the start of each fight. Add a line for a rod with another colour;
-; keep white last, because snow or sky can look like a white bar.
+; keep white last, because snow or sky can look like a white bar. A fifth and sixth value
+; are the colour and tolerance of the fish marker, if the rod changes that too.
 global BAR_SKINS := [
     [0xFFDE60, 8, 0xB49A42, 14],                 ; yellow, wooden track (measured in game)
     [0xFFFFFF, 20, 0x848587, 5]                  ; standard white (0xEFEEEF while locked)
@@ -79,18 +84,33 @@ global C_FILL  := 0xDFE9D5, T_FILL  := 32    ; power bar: white fill. It is shad
                                     ; 0xFFFEF3; 32 covers the bright part, more adds scenery
 ; ===== END CONFIG ======================================================
 
+; ===== RODS ============================================================
+; Each file adds one class to RODS. Files that are not there are skipped (*i), so only the
+; one for your rod has to be downloaded. A new rod needs its file and a line here.
+global RODS := Map()
+#Include "*i %A_LineFile%\..\rods\Lemonade Serenade.ahk"
+#Include "*i %A_LineFile%\..\rods\Pinion's Aria.ahk"
+#Include "*i %A_LineFile%\..\rods\Tranquility Rod.ahk"
+#Include "*i %A_LineFile%\..\rods\Dreambreaker.ahk"
+#Include "*i %A_LineFile%\..\rods\Requiem.ahk"
+#Include "*i %A_LineFile%\..\rods\MiguRod.ahk"
+global rodPlay := RODS.Has(ROD) ? RODS[ROD] : ReelController
+BAR_SKINS.InsertAt(1, rodPlay.Skins*)
+
 global running := false, paused := false, held := false
 global before := "", mouseLocked := false        ; screen before the cast; shift lock or first person
 global skinSeen := BAR_SKINS[1]                  ; look of the reel bar that was seen last
 global fails := 0, barSeen := false              ; resets in a row, power bar moved on the last cast
+global catchPause := CATCH_PAUSE, pauseOk := CATCH_PAUSE     ; wait to use next, shortest that worked
 global SAVE_FILE := A_ScriptDir "\FischMacro.ini"     ; keeps the learned delay for the next start
 global fillNow := C_FILL, capNow := C_CAP        ; the power bar's colours in the light of the moment
 global delay := DelayLearner(RELEASE_LEAD / 1000), releaseLead := delay.value
 if AUTO_LEAD
     try releaseLead := delay.value := Clamp(Number(IniRead(SAVE_FILE, "Learned", "DelayMs")), 5, 1000) / 1000
+global waited := false                           ; the cast now running follows a catch
 global overlay := [], cw := 0, ch := 0, cx0 := 0, cy0 := 0
 OnExit((*) => (MouseHold(false), 0))
-Status("Ready - F1 to start")
+Status("Ready - F1 to start. Rod: " (RODS.Has(ROD) ? ROD rodPlay.Credit : "normal reeling"))
 
 ; ===== HOTKEYS =========================================================
 F1:: {
@@ -99,6 +119,9 @@ F1:: {
         MsgBox "Roblox is not running."
         return
     }
+    if ROD != "" && !RODS.Has(ROD)
+        MsgBox "There is no rods\" ROD ".ahk next to the script, so the rod's own minigame is not "
+            . "played. Download that file, or set ROD to `"`" for normal reeling."
     if Abs(A_ScreenDPI / 96 - DPI_SCALE) > 0.01
         MsgBox "Windows scaling is " Round(A_ScreenDPI / 0.96) "%, config says "
             . Round(DPI_SCALE * 100) "%. Set both to the same value."
@@ -124,7 +147,7 @@ F4::ToggleOverlay()
 ; ===== STATE MACHINE ===================================================
 ; Phases return "ok", "timeout" (stalled) or "abort" (paused / lost focus).
 MainLoop() {
-    global fails
+    global fails, waited
     while running {
         if !Active() {
             MouseHold(false)
@@ -135,6 +158,8 @@ MainLoop() {
         UpdateSize()
         ; If a minigame is already open (after a resume), go straight to it.
         result := FishVisible() ? "ok" : Cast()
+        if result = "ok" && !LearnPause()
+            result := Cast()
         deadline := A_TickCount + SHAKE_MAX
         while result = "ok" {
             result := Shake(deadline)
@@ -149,10 +174,30 @@ MainLoop() {
         if result = "ok" {
             fails := 0
             Status("Resetting")
-            Nap(CATCH_PAUSE)
+            waited := true, Nap(catchPause)
         } else if result = "timeout"
             ResetRod()
     }
+}
+
+; After a catch the game ignores the button for a moment. Shortens the wait step by step
+; while the power bar still shows up. Returns false if the cast came too early.
+LearnPause() {
+    global catchPause, pauseOk, waited
+    static settled := false
+    if !waited || settled || CAST_MODE = "Timed"
+        return true
+    waited := false
+    if barSeen {
+        pauseOk := catchPause
+        catchPause := Max(600, catchPause - 200)
+        return true
+    }
+    if catchPause = pauseOk                      ; this wait has worked before: another reason
+        return true
+    settled := true, catchPause := pauseOk
+    Note("wait after a catch: " catchPause " ms")
+    return false
 }
 
 ; Back to a known state: button up, rod in hand, no line in the water. The rod key takes
@@ -405,9 +450,11 @@ FindPrompt(spots, fromBottom, &x, &y) {
 ; Returns "nothing" if marker and bar were gone at once: that was not a fight.
 Reel() {
     Status("Reeling")
+    if HasMethod(rodPlay, "Play")                ; not a bar at all
+        return rodPlay.Play()
     static lastWidth := Clamp(0.30 + CONTROL, 0.05, 1.0)     ; as a share of the track
     width := lastWidth
-    ctl := ReelController(width), area := Grab(R_BAR)
+    ctl := rodPlay(width), area := Grab(R_BAR), odd := 0
     start := Clock(), last := start, lastSeen := start, progress := start
     markFish := -1, markBar := -1, lastWhite := 0, same := 0, lastFish := "", lastBar := start
     locked := true, lockedAt := "", skin := skinSeen, picked := false
@@ -441,9 +488,12 @@ Reel() {
             if same = 4
                 width := lastWidth := white, ctl.SetWidth(white), picked := true
         }
-        if white > width * 0.6
+        if picked && ctl.Stretch {               ; this rod's bar changes its width: follow it,
+            if white > 0.08 && (Abs(white - width) < 0.2 * width || ++odd > 5)   ; but not one odd frame
+                bar := (left + right) / 2, width := white, ctl.SetWidth(white), odd := 0
+        } else if white > width * 0.6
             bar := (left + right) / 2
-        else if arrow != ""
+        if bar = "" && arrow != ""
             bar := ctl.FromArrow(arrow)
 
         ; Scenery can have the marker's colour: without a bar, a marker that jumped or
@@ -477,6 +527,7 @@ Reel() {
             else
                 ctl.Reset()
         }
+        ctl.Look(area, now)
         MouseHold(ctl.Step(fish, bar, now - last))
         last := now
 
@@ -498,12 +549,12 @@ Reel() {
 ; track, "" when not seen: fish centre, edges of the white bar, arrow centre.
 ReadTrack(area, skin, &fish, &left, &right, &arrow) {
     fish := left := right := arrow := ""
-    w := area.w, f1 := -1, f2 := -1, l := -1, r := -1, a1 := -1, a2 := -1
+    w := area.w, f1 := -1, f2 := -1, l := -1, r := -1, a1 := -1, a2 := -1, mark := Marker(skin)
     for part in [0.5, 0.3, 0.7] {                ; other rows only if the marker is hidden
         y := Floor(area.h * part), x := 0
         while x < w {
             p := area.Px(x, y)
-            if Near(p, C_FISH, T_FISH) {
+            if Near(p, mark[1], mark[2]) {
                 if f1 < 0
                     f1 := x
                 if x - f1 < w * 0.03
@@ -527,12 +578,20 @@ ReadTrack(area, skin, &fish, &left, &right, &arrow) {
         arrow := (a1 + a2) / 2 / w
 }
 
+; Colour and tolerance of the fish marker that goes with a bar look.
+Marker(skin) => skin.Length > 4 ? [skin[5], skin[6]] : [C_FISH, T_FISH]
+
 ; ===== CONTROLLERS (pure maths, no screen or input) =====================
 ; Reeling. Positions are 0..1 along the track. Holding accelerates the bar right,
 ; releasing accelerates it left. The controller keeps an estimate of the bar's
 ; position, speed and acceleration, works out where the bar will be once the clicks
 ; already sent take effect, and brakes when the stopping distance reaches the fish.
+; The files in the rods folder extend this class. They can replace Look (read more from the
+; screen), Aim (where the bar should go) and Push (when to press).
 class ReelController {
+    static Skins := [], Credit := ""             ; bar looks of the rod, tried before BAR_SKINS
+    Stretch := false                             ; true = the bar changes its width in a fight
+    dir := 1                                     ; -1 while holding pushes the bar left
     __New(width) {
         this.SetWidth(width)
         this.a := BAR_ACCEL, this.lag := REEL_LAG / 1000
@@ -541,8 +600,10 @@ class ReelController {
     }
     SetWidth(width) => this.half := Max(width / 2, 0.03)
     Reset() {
-        this.x := "", this.v := 0.0, this.pf := "", this.vf := 0.0
+        this.x := "", this.v := 0.0, this.pf := "", this.vf := 0.0, this.miss := 0.0
     }
+    Look(area, now) => 0                         ; area: the reel track, just read
+    Aim(fish, lo) => fish
     ; bar is "" when it cannot be seen: the estimate then runs on by itself.
     Step(fish, bar, dt) {
         this.t += dt, dt := Clamp(dt, 0.008, 0.1), lo := Min(this.half, 0.5)
@@ -552,7 +613,7 @@ class ReelController {
             u := this.InputAt(this.t - this.lag)
             guess := this.x + this.v * dt + 0.5 * u * this.a * dt * dt
             this.v += u * this.a * dt
-            miss := bar = "" ? 0 : bar - guess
+            miss := bar = "" ? 0 : bar - guess, this.miss := miss * u
             if Abs(miss) > 0.05                  ; jumped: start again from what is seen
                 this.x := bar, this.v := 0.0
             else {
@@ -574,17 +635,51 @@ class ReelController {
                 d := to - from, x += v * d + 0.5 * s[2] * this.a * d * d, v += s[2] * this.a * d
         }
         ; The bar centre can never get closer to a wall than half its width.
-        target := Clamp(fish + this.vf * this.lag, lo, 1 - lo)
+        this.fish := Clamp(fish + this.vf * this.lag, 0, 1)
+        right := this.Push(Clamp(this.Aim(this.fish, lo), lo, 1 - lo), x, v)
+        this.sent.Push([this.t, right ? 1 : -1])
+        while this.sent.Length > 2 && this.sent[2][1] < this.t - 0.3
+            this.sent.RemoveAt(1)
+        return right = (this.dir > 0)
+    }
+    ; True = push the bar right. x and v: where it will be and how fast.
+    Push(target, x, v) {
         stop := v * Abs(v) / (2 * this.a * BRAKE)
         ; Duty 0..1 (0.5 = hover): solid hold when far off, quick taps when close.
         this.duty += Clamp(0.5 + (target - x - stop) / (0.1 * this.half), 0, 1)
-        hold := this.duty >= 1
-        if hold
-            this.duty -= 1
-        this.sent.Push([this.t, hold ? 1 : -1])
-        while this.sent.Length > 2 && this.sent[2][1] < this.t - 0.3
-            this.sent.RemoveAt(1)
-        return hold
+        if this.duty < 1
+            return false
+        this.duty -= 1
+        return true
+    }
+    ; For rods that reward long or separate presses: every press lasts at least "on" seconds
+    ; and every pause "off". Presses start early enough to swing around the target.
+    pressed := false, since := 0.0
+    Pulse(target, x, v, on, off) {
+        kept := this.t - this.since, a := this.a
+        if this.pressed
+            flip := kept >= on && x + Max(v, 0) ** 2 / (2 * a) >= target
+        else
+            flip := kept >= off && x - target <= Max(-v * on - a * on * on / 2, v < 0 ? v * v / (2 * a * BRAKE) : 0)
+        if flip
+            this.pressed := !this.pressed, this.since := this.t
+        return this.pressed
+    }
+    ; Best bar centre: over the fish and the things in want, clear of those in avoid.
+    ; Both are lists of [position, weight]; losing the fish costs 1.5.
+    Best(fish, lo, want, avoid) {
+        best := fish, least := 1e9
+        loop 41 {
+            c := lo + (1 - 2 * lo) * (A_Index - 1) / 40, off := Abs(c - fish)
+            cost := 0.3 * off / this.half + (off > 0.85 * this.half ? 1.5 : 0)
+            for p in want
+                cost += Abs(c - p[1]) > 0.8 * this.half ? p[2] : 0
+            for p in avoid
+                cost += Abs(c - p[1]) < this.half + 0.02 ? p[2] : 0
+            if cost < least
+                least := cost, best := c
+        }
+        return best
     }
     InputAt(t) {
         i := this.sent.Length
@@ -940,8 +1035,9 @@ UpdateSize() {
 ; Stricter check for when only the arrow shows: the marker is as high as the track and the
 ; arrow several pixels wide. Scenery in these colours is not both.
 ArrowAndMarker(area, look, fish, arrow) {
+    mark := Marker(look)
     for part in [0.1, 0.3, 0.7, 0.9]
-        if !Near(area.Px(Round(fish * area.w), Floor(area.h * part)), C_FISH, T_FISH)
+        if !Near(area.Px(Round(fish * area.w), Floor(area.h * part)), mark[1], mark[2])
             return false
     n := 0, x := Round(arrow * area.w) - 7
     loop 15
@@ -954,13 +1050,19 @@ ArrowAndMarker(area, look, fish, arrow) {
 FishVisible() {
     global skinSeen
     static area := "", size := ""
+    if HasMethod(rodPlay, "Open")
+        return rodPlay.Open()
     if size != cw "x" ch
         area := Grab(R_BAR), size := cw "x" ch
-    area.Shot()
+    area.Shot(), none := ""
     for look in BAR_SKINS {
+        if Marker(look)[1] = none                ; no marker in this colour, as just seen
+            continue
         ReadTrack(area, look, &fish, &left, &right, &arrow)
-        if fish = ""
-            return false
+        if fish = "" {
+            none := Marker(look)[1]
+            continue
+        }
         if left != "" && right - left > 0.08 && fish > left - 0.02 && fish < right + 0.02
             || arrow != "" && ArrowAndMarker(area, look, fish, arrow) {
             skinSeen := look
