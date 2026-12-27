@@ -25,17 +25,18 @@ global DPI_SCALE   := 1.00          ; Windows display scaling; 1.00 = 100%
 global CONTROL     := 0.00          ; e.g. 0.15. Bar width = 30% + Control (then measured)
 
 ; --- Casting ---
-global CAST_MODE    := "Perfect"    ; "Perfect" (watch the power bar) or "Timed"
+global CAST_MODE    := "Instant"    ; "Instant" (let go as soon as the power bar shows up),
+                                    ; "Perfect" (wait for the green zone) or "Timed"
 global CAST_HOLD    := 1000         ; ms to hold in Timed mode, or if no power bar is found
-global PERFECT_AT   := 0.98         ; fill to release at; the green cap is the top 3%
-global RELEASE_LEAD := 16           ; ms to release early (screen + input delay).
-                                    ; Casts end too high / past the top: raise. Too low: lower
+global RELEASE_LEAD := 85           ; ms from letting go to the game reacting; only the first guess
+global AUTO_LEAD    := true         ; measure that delay after every cast and remember it (any ping)
 global WATCH_SWINGS := 1            ; full swings to watch before releasing
-global CAST_MAX     := 8000         ; ms; release whatever happens after this long
+global CAST_MAX     := 10000        ; ms; release whatever happens after this long
 global CAST_SETTLE  := 1200         ; ms for the bobber to land
 
 ; --- Shaking ---
 global SHAKE_MODE  := "Click"       ; "Click" (PixelSearch) or "Nav" (UI navigation)
+global SHAKE_CLICKS := 15           ; clicks per cast at most; after that it only waits for the fish
 global SHAKE_GAP   := 120           ; ms between clicks / key presses
 global NAV_TOGGLE  := "\"           ; Roblox UI navigation key
 global NAV_MOVE    := "{Down}"      ; pressed before Enter to select the button
@@ -48,9 +49,15 @@ global BRAKE       := 0.65          ; share of that acceleration trusted for bra
 
 ; --- Timing ---
 global STALL_MS    := 15000         ; no progress in a phase for this long = reset
+global SHAKE_MAX   := 40000         ; ms from the bobber landing to the reel bar, at most
+global MAX_RESETS  := 5             ; resets in a row without a fight = stop with a message
 global END_MS      := 700           ; fish marker gone this long = minigame over
 global CATCH_PAUSE := 2000          ; wait for the catch animation
 global ROD_SLOT    := "1"           ; hotbar key, used to re-equip after a stall
+
+; --- Log file (FischMacro.log next to the script: states, resets, learned delay) ---
+global LOG_ON      := true
+global LOG_MAX_KB  := 512           ; then it becomes FischMacro.old.log and a new one starts
 
 ; --- Scan regions as fractions of the client area: left, top, right, bottom ---
 global R_SHAKE     := [0.215, 0.071, 0.785, 0.746]
@@ -67,18 +74,27 @@ global BAR_SKINS := [
     [0xFFDE60, 8, 0xB49A42, 14],                 ; yellow, wooden track (measured in game)
     [0xFFFFFF, 20, 0x848587, 5]                  ; standard white (0xEFEEEF while locked)
 ]
-global C_CAP   := 0x60AA4A, T_CAP   := 20    ; power bar: green cap (clear greens also pass)
-global C_FILL  := 0xFFFEF3, T_FILL  := 25    ; power bar: white fill
+global C_CAP   := 0x5CA053, T_CAP   := 30    ; power bar: green of the perfect zone
+global C_FILL  := 0xDFE9D5, T_FILL  := 32    ; power bar: white fill. It is shaded from grey to
+                                    ; 0xFFFEF3; 32 covers the bright part, more adds scenery
 ; ===== END CONFIG ======================================================
 
 global running := false, paused := false, held := false
+global before := "", mouseLocked := false        ; screen before the cast; shift lock or first person
+global skinSeen := BAR_SKINS[1]                  ; look of the reel bar that was seen last
+global fails := 0, barSeen := false              ; resets in a row, power bar moved on the last cast
+global SAVE_FILE := A_ScriptDir "\FischMacro.ini"     ; keeps the learned delay for the next start
+global fillNow := C_FILL, capNow := C_CAP        ; the power bar's colours in the light of the moment
+global delay := DelayLearner(RELEASE_LEAD / 1000), releaseLead := delay.value
+if AUTO_LEAD
+    try releaseLead := delay.value := Clamp(Number(IniRead(SAVE_FILE, "Learned", "DelayMs")), 5, 1000) / 1000
 global overlay := [], cw := 0, ch := 0, cx0 := 0, cy0 := 0
 OnExit((*) => (MouseHold(false), 0))
 Status("Ready - F1 to start")
 
 ; ===== HOTKEYS =========================================================
 F1:: {
-    global running, paused
+    global running, paused, fails, mouseLocked
     if !WinExist(WIN) {
         MsgBox "Roblox is not running."
         return
@@ -89,7 +105,7 @@ F1:: {
     WinActivate WIN
     paused := false
     if !running {
-        running := true
+        running := true, fails := 0, mouseLocked := false
         SetTimer MainLoop, -50
     }
 }
@@ -108,6 +124,7 @@ F4::ToggleOverlay()
 ; ===== STATE MACHINE ===================================================
 ; Phases return "ok", "timeout" (stalled) or "abort" (paused / lost focus).
 MainLoop() {
+    global fails
     while running {
         if !Active() {
             MouseHold(false)
@@ -117,67 +134,124 @@ MainLoop() {
         }
         UpdateSize()
         ; If a minigame is already open (after a resume), go straight to it.
-        result := "ok"
-        if !FishVisible() {
-            result := Cast()
+        result := FishVisible() ? "ok" : Cast()
+        deadline := A_TickCount + SHAKE_MAX
+        while result = "ok" {
+            result := Shake(deadline)
             if result = "ok"
-                result := Shake()
+                result := Reel()
+            if result = "ok"
+                break
+            if result = "nothing"                ; scenery that looked like a fight: go on
+                result := "ok"
         }
-        if result = "ok"
-            result := Reel()
         MouseHold(false)
         if result = "ok" {
+            fails := 0
             Status("Resetting")
             Nap(CATCH_PAUSE)
-        } else if result = "timeout" {
-            ; Re-equipping the rod clears a line that is stuck in the water.
-            Status("Stalled - resetting")
-            PressKeys(ROD_SLOT)
-            if Nap(500)
-                PressKeys(ROD_SLOT)
-            Nap(800)
-        }
+        } else if result = "timeout"
+            ResetRod()
     }
 }
 
-Cast() {
-    Status("Casting")
-    MoveTo(cw * 0.5, ch * 0.5)
-    MouseHold(true)
-    done := CAST_MODE = "Perfect" ? WaitPerfect() : Nap(CAST_HOLD)
-    MouseHold(false)
-    return done && Nap(CAST_SETTLE) ? "ok" : "abort"
+; Back to a known state: button up, rod in hand, no line in the water. The rod key takes
+; the rod out or puts it away, so the last cast decides: a moving power bar means the rod
+; was in hand (away and out again clears the line), no bar means it was not (once).
+ResetRod() {
+    global fails, held, running
+    held := true, MouseHold(false)               ; send "up" even if the script thinks it is up
+    if ++fails > MAX_RESETS {
+        running := false
+        why := barSeen ? "The power bar was seen, but no fight. Check that the line lands in open water. Otherwise the reel bar may have other colours (see BAR_SKINS)."
+            : "No power bar was seen. Check for an open menu or a disconnect, and that the rod is in slot " ROD_SLOT "."
+        Status("STOPPED after " MAX_RESETS " resets in a row")
+        Note(why)
+        Alert("Stopped after " MAX_RESETS " resets in a row without a fight.`n`n" why "`n`nF1 starts again.")
+        return
+    }
+    Status("Stalled - reset " fails " of " MAX_RESETS)
+    twice := CAST_MODE != "Timed" ? barSeen : fails & 1     ; Timed mode does not look: try both
+    PressKeys(ROD_SLOT)
+    if twice && Nap(500)
+        PressKeys(ROD_SLOT)
+    Nap(800)
 }
 
-; Waits for the moment to release a perfect cast. Without a visible power bar it
+Cast() {
+    global before
+    Status("Casting")
+    MouseGetPos &mx, &my
+    if Abs(mx - cw * 0.5) + Abs(my - ch * 0.5) > 6   ; with a locked mouse every move turns the camera
+        MoveTo(cw * 0.5, ch * 0.5)
+    before := Grab(R_SHAKE), before.Shot()       ; what is white now is scenery, not a prompt
+    meter := PowerBar()
+    if CAST_MODE != "Timed"
+        meter.NoteScenery()
+    MouseHold(true)
+    done := CAST_MODE = "Timed" ? Nap(CAST_HOLD) : WaitPowerBar(meter)
+    MouseHold(false)
+    end := A_TickCount + CAST_SETTLE
+    while done && A_TickCount < end && !FishVisible()    ; the fish can bite before that
+        done := Nap(15)
+    return done ? "ok" : "abort"
+}
+
+; Waits for the power bar (Instant) or for the moment of a perfect cast. Without a visible power bar it
 ; ends after CAST_HOLD, like a timed cast. Returns false on pause or lost focus.
-WaitPerfect() {
-    start := Clock(), giveUp := start + CAST_HOLD / 1000
-    meter := PowerBar(), swing := SwingTimer(), lost := 0
+WaitPowerBar(meter) {
+    global barSeen := false
+    start := Clock(), giveUp := start + Max(CAST_HOLD / 1000, 1.6) + releaseLead
+    swing := SwingTimer(), lost := 0, first := ""
     while Clock() - start < CAST_MAX / 1000 {
         if !Active()
             return false
         if !meter.found {
             if !meter.Search() {
-                if Clock() > giveUp
+                if Clock() > giveUp {
+                    meter.NextShade(true)
                     return true
+                }
+                if Clock() - start > 0.8 + releaseLead
+                    meter.NextShade()            ; still nothing: maybe the light changed
                 Pause1()
                 continue
             }
-            swing := SwingTimer(), lost := 0
+            swing := SwingTimer(), lost := 0, first := "", foundAt := Clock()
         }
         fill := meter.Read()
+        if CAST_MODE = "Instant" {               ; the real bar moves, scenery does not
+            if fill != "" {
+                if first = "" || Abs(fill - prev) > 0.15
+                    first := fill, steps := 0
+                else if fill != prev
+                    steps++
+                prev := fill
+                if steps >= 2 && Abs(fill - first) > 0.04 {
+                    barSeen := true
+                    return true                  ; Cast() lets go of the button
+                }
+            }
+            if Clock() - foundAt > 0.3 {
+                meter.Ignore()
+                continue
+            }
+        }
         if fill = "" {
             if ++lost >= 6                       ; gone for good: look for it again
                 meter.found := false, giveUp := Max(giveUp, Clock() + 0.5)
             continue
         }
         lost := 0, wait := swing.Add(fill, meter.t)
+        barSeen := barSeen || swing.tops.Length > 0
         if wait != "" && wait < 0.02 {           ; due before the next look: time it
             due := meter.t + wait
             while Clock() < due
                 if due - Clock() > 0.003
                     DllCall("Sleep", "UInt", 1)
+            MouseHold(false)
+            if AUTO_LEAD
+                MeasureLead(meter, swing)
             return true
         }
         Pause1()
@@ -185,9 +259,49 @@ WaitPerfect() {
     return true
 }
 
-Shake() {
+; Watches the power bar after the release until the game reacts: the bar flashes green,
+; stops moving or disappears. The time that took is the delay (ping, input and screen
+; together) and corrects the lead for the next casts. Unclear: nothing is learned.
+MeasureLead(meter, swing) {
+    global releaseLead
+    static saved := 0
+    start := Clock(), last := swing.last, moved := start, oddAt := 0, seen := ""
+    while seen = "" && Clock() - start < 1.2 && Active() {
+        fill := meter.Read()
+        green := fill != "" && fill < 0.02 && last > 0.2   ; down to the bottom in one step
+        if green || fill = "" {
+            oddAt := oddAt ? oddAt : meter.t
+            if meter.t - oddAt > 0.05 {          ; not just one bad frame
+                if !green && oddAt - moved > 0.06
+                    return                       ; it stood still before that: unclear
+                seen := oddAt - 0.008            ; half a frame: it changed between two looks
+            }
+        } else {
+            oddAt := 0
+            if fill != last
+                last := fill, moved := meter.t
+            else if fill > 0.1 && meter.t - moved > swing.StillAt(fill) + 0.08
+                seen := moved + 0.008            ; it never stood still that long here before
+        }
+        Pause1()
+    }
+    if seen = ""
+        return
+    releaseLead := delay.Add(Max(seen - start, 0.005))
+    Note("delay " Round((seen - start) * 1000) " ms, now using " Round(releaseLead * 1000))
+    if delay.seen.Length >= 3 && Abs(releaseLead - saved) > 0.01 {
+        saved := releaseLead
+        try IniWrite(Round(releaseLead * 1000), SAVE_FILE, "Learned", "DelayMs")
+    }
+}
+
+; Clicks the prompts until the reel bar shows up. That is checked first and between all
+; clicks. White things in the scenery get clicked too, so the time is limited twice: no
+; prompt in a new place for STALL_MS, or no fight before the deadline.
+Shake(deadline) {
     Status("Shaking")
-    progress := A_TickCount, lastX := -999, lastY := -999, hits := 0, result := ""
+    progress := A_TickCount, hits := 0, result := "", spots := [], fromBottom := false
+    clicks := 0, began := A_TickCount, told := false
     nav := (SHAKE_MODE = "Nav")
     if nav
         PressKeys(NAV_TOGGLE)
@@ -199,34 +313,104 @@ Shake() {
                 result := "ok"
             else
                 Sleep 15
-        } else if A_TickCount - progress > STALL_MS
+        } else if A_TickCount > deadline || A_TickCount - progress > STALL_MS {
+            Note("no fight after " spots.Length " places clicked. Reel track: " TrackLook())
             result := "timeout"
-        else {
+        } else {
             hits := 0
+            if !told && A_TickCount - began > 5000
+                told := true, Note("still no fight, " clicks " clicks. Reel track: " TrackLook())
             if nav
                 PressKeys(NAV_MOVE "{Enter}")
-            else if Find(R_SHAKE, C_SHAKE, T_SHAKE, &x, &y) {
-                ClickAt(x, y)
-                ; Only a prompt in a new place counts as progress, so a white
-                ; object in the scenery cannot hold off the failsafe forever.
-                if Abs(x - lastX) + Abs(y - lastY) > 10
-                    progress := A_TickCount, lastX := x, lastY := y
+            else if !mouseLocked && clicks < SHAKE_CLICKS && FindPrompt(spots, fromBottom, &x, &y)
+                && IsPrompt(spots, x, y) {
+                clicks++, ClickAt(x, y)
+                if NewSpot(spots, x, y)
+                    progress := A_TickCount
+                fromBottom := !fromBottom        ; so nothing at one end can hide the prompt
             }
-            Nap(SHAKE_GAP)
+            next := A_TickCount + SHAKE_GAP
+            while A_TickCount < next && Active() && !FishVisible()
+                Sleep 10
         }
     }
     if nav && WinActive(WIN)
         Send NAV_TOGGLE                          ; leave UI navigation, even if paused
     return result
 }
+; A prompt was not there before the cast and stands still. Anything else that is white is
+; scenery and is left alone for the rest of this cast.
+IsPrompt(spots, x, y) {
+    old := White(before, x - before.x, y - before.y, 8)
+    if !old {
+        Sleep 60
+        now := Grab([(x - 4) / cw, (y - 4) / ch, (x + 5) / cw, (y + 5) / ch]), now.Shot()
+        if White(now, x - now.x, y - now.y, 1)
+            return true
+    }
+    spots.Push([x, y, old ? 1000 : 1, A_TickCount])
+    return false
+}
+White(area, x, y, reach) {
+    loop 2 * reach + 1 {
+        py := y - reach - 1 + A_Index
+        loop 2 * reach + 1 {
+            px := x - reach - 1 + A_Index
+            if px >= 0 && py >= 0 && px < area.w && py < area.h && Near(area.Px(px, py), C_SHAKE, T_SHAKE)
+                return true
+        }
+    }
+    return false
+}
+; Remembers a clicked place: [x, y, clicks, time]. Returns true if it is a new one.
+NewSpot(spots, x, y) {
+    for s in spots
+        if Abs(x - s[1]) <= 24 && Abs(y - s[2]) <= 24 {
+            s[3]++, s[4] := A_TickCount
+            return false
+        }
+    spots.Push([x, y, 1, A_TickCount])
+    if spots.Length > 40
+        spots.RemoveAt(1)
+    return true
+}
+; Finds something white, but not where a click has just been: a prompt needs a moment to
+; react, and a place that did not react to 3 clicks is scenery, left alone for a while.
+FindPrompt(spots, fromBottom, &x, &y) {
+    skip := [], calls := 0
+    for s in spots
+        if A_TickCount - s[4] < (s[3] < 3 ? 300 : 1500 * s[3])
+            skip.Push(s)
+    return Look(Round(R_SHAKE[1] * cw), Round(R_SHAKE[2] * ch), Round(R_SHAKE[3] * cw), Round(R_SHAKE[4] * ch), &x, &y)
 
+    Look(x1, y1, x2, y2, &x, &y) {
+        if x1 > x2 || y1 > y2 || ++calls > 40
+            return false
+        try found := PixelSearch(&x, &y, x1, fromBottom ? y2 : y1, x2, fromBottom ? y1 : y2, C_SHAKE, T_SHAKE)
+        catch
+            return false
+        if !found
+            return false
+        for s in skip
+            if Abs(x - s[1]) <= 24 && Abs(y - s[2]) <= 24 {
+                ; Go on beside that place, then past it.
+                a := fromBottom ? Max(y1, s[2] - 24) : y, b := fromBottom ? y : Min(y2, s[2] + 24)
+                return Look(x1, a, s[1] - 25, b, &x, &y) || Look(s[1] + 25, a, x2, b, &x, &y)
+                    || (fromBottom ? Look(x1, y1, x2, a - 1, &x, &y) : Look(x1, b + 1, x2, y2, &x, &y))
+            }
+        return true
+    }
+}
+
+; Returns "nothing" if marker and bar were gone at once: that was not a fight.
 Reel() {
     Status("Reeling")
-    width := Clamp(0.30 + CONTROL, 0.05, 1.0)    ; bar width as a share of the track
+    static lastWidth := Clamp(0.30 + CONTROL, 0.05, 1.0)     ; as a share of the track
+    width := lastWidth
     ctl := ReelController(width), area := Grab(R_BAR)
     start := Clock(), last := start, lastSeen := start, progress := start
     markFish := -1, markBar := -1, lastWhite := 0, same := 0, lastFish := "", lastBar := start
-    locked := true, lockedAt := "", skin := BAR_SKINS[BAR_SKINS.Length], picked := false
+    locked := true, lockedAt := "", skin := skinSeen, picked := false
 
     loop {
         if !Active()
@@ -234,15 +418,20 @@ Reel() {
         area.Shot(), now := area.t
         if picked
             ReadTrack(area, skin, &fish, &left, &right, &arrow)
-        else
+        else {
+            wide := false
             for look in BAR_SKINS {              ; which bar is this rod using?
                 ReadTrack(area, look, &fish, &left, &right, &arrow)
                 if left != "" && right - left > 0.08 {
                     if look != skin
                         skin := look, same := 0
+                    wide := true
                     break
                 }
             }
+            if !wide                             ; fish outside the bar: only its arrow shows
+                ReadTrack(area, skin, &fish, &left, &right, &arrow)
+        }
 
         ; Bar position. A white strip much narrower than the bar is something else (an
         ; outline or an effect). Off the fish the bar is not white: use its arrow.
@@ -250,7 +439,7 @@ Reel() {
         if !picked && fish != "" && white > 0.08 { ; nothing moves yet: measure the width
             same := Abs(white - lastWhite) < 0.008 ? same + 1 : 0, lastWhite := white
             if same = 4
-                width := white, ctl.SetWidth(white), picked := true
+                width := lastWidth := white, ctl.SetWidth(white), picked := true
         }
         if white > width * 0.6
             bar := (left + right) / 2
@@ -270,8 +459,10 @@ Reel() {
             ; held button starts a stray cast.
             if bar = "" || Abs(bar - ctl.x) > 0.1 || now - lastSeen > 0.08
                 MouseHold(false)
-            if now - lastSeen > END_MS / 1000
-                return "ok"                      ; caught or lost
+            if now - lastSeen > END_MS / 1000 {  ; caught or lost
+                Note("fight of " Round(lastSeen - start, 1) " s")
+                return lastSeen - start < 1 ? "nothing" : "ok"
+            }
             Pause1()
             continue
         }
@@ -295,6 +486,8 @@ Reel() {
             if bar != ""
                 markBar := bar
         } else if now - progress > STALL_MS / 1000
+            return "timeout"
+        if now - start > 300                     ; no fight takes 5 minutes
             return "timeout"
         while Clock() - now < 0.014              ; about one decision per game frame
             Pause1()
@@ -410,38 +603,115 @@ class ReelController {
 }
 
 ; Casting. Fed with the power bar's fill (0..1) over time, tells how many seconds
-; after the last reading the button must go up, or "" while it is not time yet.
+; after the last reading the button must go up, or "" while it is not known yet.
+; It notes when the fill passes each height, up and down. Halfway between the two is
+; the top, even when a chat message hides it or the bar slows down near its ends.
 class SwingTimer {
     __New() {
-        this.pts := [], this.last := "", this.top := false, this.swings := 0
+        this.last := "", this.lastT := 0, this.up := Map(), this.half := Map()
+        this.pts := [], this.mids := [], this.tops := [], this.still := Map()
     }
     Add(fill, t) {
-        move := this.last = "" ? 0 : fill - this.last
-        if this.last = ""
-            this.last := fill
-        if fill >= 0.85
-            this.top := true
-        if this.top && fill <= 0.15              ; been up and back down
-            this.top := false, this.swings++
-        if move < -0.012                         ; falling
-            this.pts := [], this.last := fill
-        else if move > 0.004 {                   ; rising; smaller steps are the same frame
-            this.pts.Push([t, fill]), this.last := fill
-            if this.pts.Length > 8
-                this.pts.RemoveAt(1)
+        if this.last != "" && fill != this.last {
+            h := Round(this.last, 2), this.still[h] := Max(this.still.Get(h, 0), t - this.lastT)
+            if Abs(fill - this.last) < 0.15      ; bigger: something in front of the bar
+                loop 17 {
+                    h := 0.05 + 0.05 * A_Index   ; heights 10% to 90%
+                    if (this.last < h) = (fill < h)
+                        continue
+                    at := this.lastT + (t - this.lastT) * (h - this.last) / (fill - this.last)
+                    if fill < h {                ; going down: half the time spent above it
+                        if this.up.Has(h)
+                            this.half[h] := (at - this.up[h]) / 2, this.mids.Push((at + this.up[h]) / 2)
+                    } else if !this.up.Has(h) {
+                        this.up[h] := at
+                        if this.half.Has(h)
+                            this.pts.Push([this.half[h], at])
+                    }
+                }
+            if this.last >= 0.1 && fill < 0.1 {  ; back at the bottom
+                if this.mids.Length >= 5
+                    this.tops.Push(Mean(this.mids))
+                this.up := Map(), this.pts := [], this.mids := []
+            }
         }
-        n := this.pts.Length
-        if n < 4 || this.swings < WATCH_SWINGS
+        if fill != this.last
+            this.last := fill, this.lastT := t
+        n := this.tops.Length
+        if n < WATCH_SWINGS
             return ""
-        mt := 0, mf := 0, tt := 0, tf := 0       ; straight line through the last points
-        for p in this.pts
-            mt += p[1] / n, mf += p[2] / n
-        for p in this.pts
-            tt += (p[1] - mt) ** 2, tf += (p[1] - mt) * (p[2] - mf)
-        speed := tf / tt
-        if speed < 0.1
+        ; Time between two tops. The first one is often longer, and a missed swing doubles
+        ; it, so it only counts when it is close to the one before.
+        period := 0
+        if n >= 3 {
+            period := this.tops[n] - this.tops[n - 1]
+            if Abs(period / (this.tops[n - 1] - this.tops[n - 2]) - 1) > 0.25
+                period := 0
+        }
+        if this.pts.Length >= 5
+            top := this.Rising()
+        else if period
+            top := (this.mids.Length >= 5 ? Mean(this.mids) : this.tops[n]) + period
+        else
             return ""
-        return mt + (PERFECT_AT - mf) / speed - RELEASE_LEAD / 1000 - t
+        wait := top - releaseLead - t
+        if wait >= -0.02
+            return wait
+        ; Too late for this top. With a long delay that is normal: aim at a later one.
+        return period ? wait + period * Ceil((-0.02 - wait) / period) : ""
+    }
+    ; Top of the current rise: a straight line of "time passed" against "half the time
+    ; above", continued to 0. Slope 1 = same speed as the last swing. Only 30% of a measured
+    ; difference is used, because it is noisy.
+    Rising() {
+        n := this.pts.Length, mh := 0, mt := 0, hh := 0, ht := 0
+        for p in this.pts
+            mh += p[1] / n, mt += p[2] / n
+        for p in this.pts
+            hh += (p[1] - mh) ** 2, ht += (p[1] - mh) * (p[2] - mt)
+        slope := hh = 0 ? 1 : 1 + 0.3 * (Clamp(-ht / hh, 0.5, 2) - 1)
+        return mt + slope * mh
+    }
+    ; Longest time the fill stood still near this height so far (behind a chat message, or
+    ; at the top), in seconds.
+    StillAt(fill) {
+        longest := 0.02
+        for h, time in this.still
+            if Abs(h - fill) < 0.05
+                longest := Max(longest, time)
+        return longest
+    }
+}
+Mean(list) {
+    sum := 0
+    for x in list
+        sum += x
+    return sum / list.Length
+}
+
+; The delay between letting go and the game reacting, in seconds. The middle of the last
+; five measurements, so one odd value changes nothing. Two in a row that agree with each
+; other but not with the rest mean that the ping has changed: start again from those.
+class DelayLearner {
+    __New(first) {
+        this.value := first, this.seen := []
+    }
+    Add(x) {
+        s := this.seen, s.Push(x), n := s.Length
+        if n >= 3 && Abs(s[n] - s[n - 1]) < 0.03 && Min(Abs(s[n] - this.value), Abs(s[n - 1] - this.value)) > 0.04
+            this.seen := s := [s[n - 1], x], n := 2
+        if n > 5
+            s.RemoveAt(1), n := 5
+        if n <= 2
+            return this.value := n = 1 || Abs(s[1] - s[2]) > 0.04 ? x : (s[1] + s[2]) / 2
+        sorted := []
+        for v in s {
+            i := 1
+            while i <= sorted.Length && sorted[i] < v
+                i++
+            sorted.InsertAt(i, v)
+        }
+        return this.value := n & 1 ? sorted[n // 2 + 1] : (sorted[n // 2] + sorted[n // 2 + 1]) / 2
     }
 }
 
@@ -449,7 +719,26 @@ class SwingTimer {
 ; A thin upright bar: white fill at the bottom, dark track above it, green cap on
 ; top. Search() finds it once, Read() then looks only at a narrow strip around it.
 class PowerBar {
-    found := false, area := "", t := 0
+    found := false, area := "", t := 0, skip := []
+    ; Before the cast: whatever looks like the bar now is scenery.
+    NoteScenery() {
+        loop 5
+            if this.Search()
+                this.Ignore()
+            else
+                break
+        if this.skip.Length
+            Note("ignoring " this.skip.Length " things that look like the power bar")
+    }
+    Ignore() {
+        this.skip.Push([this.strip.x + this.x, this.strip.y + this.cap]), this.found := false
+    }
+    NextShade(normal := false) {                 ; normal, a bit darker, dark, normal, ...
+        global fillNow, capNow
+        static f := 1.0
+        f := normal || f < 0.8 ? 1.0 : f - 0.12
+        fillNow := Dim(C_FILL, f), capNow := Dim(C_CAP, f)
+    }
     Search() {
         if !this.area
             this.area := Grab(R_POWER)
@@ -488,6 +777,9 @@ class PowerBar {
             return false
         if top - cap < 0.1 * (bottom - cap)      ; no dark track: maybe a white post under a leaf
             return false                         ; (a full bar is found a moment later)
+        for s in this.skip
+            if Abs(g.x + x - s[1]) <= 12 && Abs(g.y + cap - s[2]) <= 12
+                return false
         this.w := w
         this.strip := Grab([(g.x + x - 24) / cw, (g.y + cap - 30) / ch
             , (g.x + x + 24) / cw, (g.y + bottom + 30) / ch])
@@ -537,11 +829,9 @@ class PowerBar {
         return false
     }
 }
-IsFill(p) => Near(p, C_FILL, T_FILL)
-IsCap(p) {
-    r := p >> 16 & 255, g := p >> 8 & 255, b := p & 255
-    return (g > 80 && g > r + 22 && g > b + 22) || Near(p, C_CAP, T_CAP)
-}
+IsFill(p) => Near(p, fillNow, T_FILL)
+IsCap(p) => Near(p, capNow, T_CAP)
+Dim(c, f) => Round((c >> 16) * f) << 16 | Round((c >> 8 & 255) * f) << 8 | Round((c & 255) * f)
 IsDark(p) => (p >> 16 & 255) < 150 && (p >> 8 & 255) < 150 && (p & 255) < 150 && !IsCap(p)
 
 ; ===== INPUT LAYER =====================================================
@@ -559,8 +849,17 @@ MoveTo(x, y) {
     MouseMove 1, 1, 0, "R"                       ; Roblox needs a real movement to hover
 }
 ClickAt(x, y) {
+    global mouseLocked
+    MouseGetPos &x0, &y0
     MoveTo(x, y)
-    Sleep 15
+    Sleep 35
+    MouseGetPos &x1, &y1
+    if Abs(x1 - x) + Abs(y1 - y) > 30 {          ; the game pulled the mouse back: it is locked
+        mouseLocked := true
+        MouseMove Round(x0 - x), Round(y0 - y), 0, "R"       ; turn the camera back
+        Note("Mouse is locked (shift lock or first person): prompts cannot be clicked, no more moves")
+        return
+    }
     MouseHold(true)
     Sleep 20
     MouseHold(false)
@@ -569,6 +868,8 @@ PressKeys(keys) {
     if Active()
         Send keys
 }
+; Shown from a timer, so that the main loop can end and F1 works again.
+Alert(text) => SetTimer(() => MsgBox(text, "Fisch macro", "Icon! 0x40000"), -10)
 Active() => running && !paused && WinActive(WIN)
 ; ===== END INPUT LAYER =================================================
 
@@ -636,24 +937,57 @@ UpdateSize() {
         cw := SCREEN_W, ch := SCREEN_H
 }
 
-Find(r, colour, tol, &x := 0, &y := 0, fromRight := false) {
-    x1 := Round(r[1] * cw), x2 := Round(r[3] * cw)
-    if fromRight
-        t := x1, x1 := x2, x2 := t               ; X1 > X2 searches right to left
-    try return PixelSearch(&x, &y, x1, Round(r[2] * ch), x2, Round(r[4] * ch), colour, tol)
-    return false
+; Stricter check for when only the arrow shows: the marker is as high as the track and the
+; arrow several pixels wide. Scenery in these colours is not both.
+ArrowAndMarker(area, look, fish, arrow) {
+    for part in [0.1, 0.3, 0.7, 0.9]
+        if !Near(area.Px(Round(fish * area.w), Floor(area.h * part)), C_FISH, T_FISH)
+            return false
+    n := 0, x := Round(arrow * area.w) - 7
+    loop 15
+        if x + A_Index > 0 && x + A_Index <= area.w
+            n += Near(area.Px(x + A_Index - 1, area.h // 2), look[3], look[4])
+    return n >= 6
 }
-; A fight is open when the marker and a control bar are both on the track.
+; A fight is open when the marker and a control bar are both on the track. With the fish
+; outside, the bar loses its colour: then its arrow counts.
 FishVisible() {
-    area := Grab(R_BAR), area.Shot()
+    global skinSeen
+    static area := "", size := ""
+    if size != cw "x" ch
+        area := Grab(R_BAR), size := cw "x" ch
+    area.Shot()
     for look in BAR_SKINS {
         ReadTrack(area, look, &fish, &left, &right, &arrow)
         if fish = ""
             return false
         if left != "" && right - left > 0.08 && fish > left - 0.02 && fish < right + 0.02
+            || arrow != "" && ArrowAndMarker(area, look, fish, arrow) {
+            skinSeen := look
             return true
+        }
     }
     return false
+}
+
+; Colours along the middle of the reel track, for the log: shows an unknown reel bar.
+TrackLook() {
+    area := Grab(R_BAR), area.Shot(), text := ""
+    loop 9
+        text .= Format("{:06X} ", area.Px(area.w * A_Index // 10, area.h // 2))
+    return text
+}
+
+; One line in the log file.
+Note(text) {
+    if !LOG_ON
+        return
+    file := A_ScriptDir "\FischMacro.log"
+    try {
+        if FileExist(file) && FileGetSize(file) > LOG_MAX_KB * 1024
+            FileMove file, A_ScriptDir "\FischMacro.old.log", true
+        FileAppend FormatTime(, "yyyy-MM-dd HH:mm:ss") "  " text "`n", file
+    }
 }
 
 ; Tooltip at the left edge, outside both scan regions.
@@ -662,6 +996,7 @@ Status(text) {
     if text = shown
         return
     shown := text, x := 10, y := 300
+    Note(text)
     try {
         WinGetClientPos &wx, &wy, , &wh, WIN
         x := wx + 10, y := wy + wh * 0.4

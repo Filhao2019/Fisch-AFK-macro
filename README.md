@@ -7,24 +7,24 @@ An AutoHotkey v2 script that runs the fishing loop in the Roblox game Fisch: cas
 
 ## Status
 
-Early version, tested briefly in the real game at 1920x1080 with one rod (yellow control bar, about 50% wide):
+Early version. All testing in the real game was on one PC, on 26 and 27 December 2026:
 
-- **Casting:** all 8 casts on the saved recordings were PERFECT. Two of the last five took about 8 seconds to release.
-- **Loop:** the longest run was 5 full cycles in a row. In that run the fish never left the control bar while the bar was visible (98% of checks).
-
-On a mock window, perfect casts went from 7 of 120 with the first version to 120 of 120. That dropped to 36 of 40 with more input delay, and to 14 of 40 when the power bar moved at an uneven speed.
+- **Longest run:** 36 minutes, 148 fights, no resets. That was with `CAST_MODE := "Perfect"` and an earlier build of this version. The log counts fights, not catches.
+- **Instant casting (now the default):** in a 23 minute run it had 59 fights and 24 resets, then stopped by itself. The likely cause is scenery mistaken for the power bar. The script now ignores shapes that stand still, but **that fix has only been tested on saved recordings, not in the game**.
+- **Perfect casting at different ping:** on a mock window with an evenly moving power bar, 28 to 30 of 30 casts were perfect at each fixed delay from 10 to 300 ms, and 29 of 30 at 500 ms. The real bar moves less evenly, so expect less in the game. Changing ping was not tested.
 
 In simulation, a rod with 10% Resilience and 0 Control keeps the fish in the bar only about 75% of the time.
 
-Not tested in the game: pausing, a fish escaping the bar, white control bars, the `Nav` shake mode, other resolutions and long sessions.
+Not tested: runs of an hour or more, white control bars in the game, the `Nav` shake mode and other resolutions.
 
 ## Setup
 
 1. Install [AutoHotkey v2](https://www.autohotkey.com/).
 2. Set Windows display scaling to 100%. Turn off HDR, Night Light and colour filters.
 3. Make Roblox full screen or maximized and set graphics to 1. In Fisch, turn on **Allow Shake Button Misclicking**.
-4. Put the rod in slot 1, equip it and face the water. The power bar beside your character must be visible.
-5. Run `FischMacro.ahk` and press `F1`.
+4. Put the rod in slot 1, equip it and stand close to open water, facing it. The power bar beside your character must be visible. Keep grass and white scenery out of view where you can.
+5. Turn off shift lock and zoom out of first person. Otherwise the clicks turn the camera.
+6. Run `FischMacro.ahk` and press `F1`.
 
 Optional: set `CONTROL` at the top of the script to the value on your rod's card. The script also measures the bar width in each fight.
 
@@ -38,15 +38,27 @@ Optional: set `CONTROL` at the top of the script to the value on your rod's card
 | `Shift+F3` | Exit |
 | `F4` | Show the scan boxes and the colour under the cursor |
 
+## Casting modes
+
+Set `CAST_MODE` at the top of the script:
+
+- `"Instant"` (default): lets go as soon as the power bar shows up. Fast, but the casts are short and rarely perfect.
+- `"Perfect"`: waits for the green zone. It measures the delay between letting go and the game reacting, and remembers it in `FischMacro.ini`.
+- `"Timed"`: always holds for `CAST_HOLD` ms.
+
+## When it gets stuck
+
+Without a fight for a while, the script puts the rod away, takes it out again and casts. After 5 of these resets in a row (`MAX_RESETS`) it stops and shows a message. `FischMacro.log` shows what happened before that. Set `LOG_ON := false` to turn the log off.
+
 ## Calibration
 
 Settings are at the top of `FischMacro.ahk`. Save the file and press `F3` to load a change.
 
-- **Casts go past the top:** raise `RELEASE_LEAD` by 5. If they stop too low, lower it by 5.
-- **Power bar not found:** the script falls back to holding for `CAST_HOLD` ms. `CAST_MODE := "Timed"` always does that.
+- **Perfect mode misses the green zone:** the delay is learned after each cast, so give it a few casts. To set it by hand, use `AUTO_LEAD := false` and change `RELEASE_LEAD` (ms). Raise it if the script lets go too late.
+- **Power bar not found:** the script lets go after about 1.6 seconds and carries on.
 - **Control bar not followed:** some rods use other colours. Press `F4`, hover over the bar and its arrow, and add a line to `BAR_SKINS`.
 - **Bar overshoots the fish:** lower `BRAKE` by 0.1.
 - **Scan boxes:** press `F4` during a fight. The lower box should fit the reel track. If not, update `R_BAR`.
-- **Slow bites:** raise `STALL_MS` if the script resets before a fish bites.
+- **Slow bites:** raise `STALL_MS` and `SHAKE_MAX` if the script resets before a fish bites.
 
 The default colours and regions come from existing public Fisch macros and from measurements in the game.
