@@ -22,11 +22,33 @@ class Profiles {
         ["Dreambreaker",      120, 0.23, 0x9AA3B5],
         ["Requiem",           120, 0.10, 0x2ED994],
         ["MiguRod",           427, 0.101, 0xFF6E6E],
+        ["Bellona's Waraxe", 65, 0.20, 0xD9683A],
+        ["Stellarwave Melody", 88, 0.10, 0xB4B5FF],
+        ["Oppressor", 300, 0.10, 0x6F828E],
+        ["Record Breaker", 70, 0.22, 0xD96C72],
+        ["Black Fairy", 188, 0.08, 0x7A8C63],
+        ["Xorcist", 75, 0.08, 0x8C8C8C],
+        ["Castbound", "Infinite", 0.14, 0x7FFEC9],
+        ["Lullaby", 90, 0.25, 0xF0D5BC],
+        ["Remembrance", 100, -0.10, 0xA6A6A6],
+        ["Chasm-Stalker", 135, 0.30, 0xA54748],
+        ["Noiseform", 125, 0.00, 0x3FDF86],
+        ["Doomsekkar Rod", 100, 0.10, 0x9D4FD8],
+        ["Tryhard Rod", 80, -0.37, 0xE10304],
+        ["Nates Blade", 119, 0.00, 0xAA2525],
+        ["Ruinous Oath", 95, 0.08, 0xFF5A5A],
+        ["Halibut Harpoon", 132, 0.10, 0x6A5FC0],
+        ["Webweaver Rod", 125, 0.03, 0xC8303B],
+        ["Fabulous Rod", 100, 0.00, 0xE9B9DC],
+        ["D.R.E.D.", 145, 0.22, 0x55C4E0],
+        ["Verdant Oath", 95, 0.10, 0x6FBF2F],
+        ["Astraeus Serenade", 100, 0.30, 0x9E59FF],
+        ["Masterline Rod", 1000, 0.20, 0xBFFBF9],
         ["Other rod",          "", 0.00, 0xB9CBC8]   ; always last: normal reeling
     ]
     ; Settings: type, then the allowed range or words, then the default.
     static Spec := Map(
-        "Control",     ["float", 0, 0.7, 0.0],
+        "Control",     ["float", -0.5, 0.7, 0.0],
         "Shaking",     ["word", ["Disabled", "Shake", "Smart"], "", "Smart"],
         "SmartWait",   ["int", 0, 10000, 2000],
         "CastMode",    ["word", ["Instant", "Perfect", "Timed"], "", "Instant"],
@@ -42,6 +64,14 @@ class Profiles {
         "ShakeMax",    ["int", 10000, 300000, 40000],
         "MaxResets",   ["int", 1, 50, 5],
         "RodSlot",     ["slot", 1, 9, "1"],
+        "ActionKey",   ["word", ["Shift", "Right click"], "", "Shift"],
+        "Colours",     ["word", ["Recommended", "Own", "Lines"], "", "Recommended"],
+        "OwnTolerance", ["int", 2, 40, 14],
+        "OwnBar",      ["colours", "", "", ""],        ; the next five come from the colour picker
+        "OwnFish",     ["colours", "", "", ""],
+        "OwnGame",     ["colours", "", "", ""],
+        "OwnBarY",     ["int", -300, 300, 0],
+        "OwnFishY",    ["int", -30, 30, -22],
         "NavKey",      ["key", "", "", "\"],
         "LogOn",       ["bool", 0, 1, true],
         "AutoSave",    ["bool", 0, 1, true])
@@ -178,6 +208,10 @@ class Profiles {
                 }
             return "Choose one of the options."
         }
+        if s[1] = "colours" {                        ; up to 6, like FF00AA,12AB9F
+            value := StrUpper(StrReplace(raw, " "))
+            return RegExMatch(value, "^([0-9A-F]{6}(,[0-9A-F]{6}){0,5})?$") ? "" : "Pick the colours again."
+        }
         if s[1] = "slot" {
             value := raw
             return RegExMatch(raw, "^[1-9]$") ? "" : "Use a number from 1 to 9."
@@ -271,7 +305,7 @@ class SettingsUI {
     __New(callbacks) {
         this.cb := callbacks, this.page := "General", this.ask := "", this.next := "", this.running := this.paused := false
         this.drawn := Map(), this.fields := Map(), this.lists := Map(), this.pages := Map(), this.locked := []
-        this.later := ObjBindMethod(this, "Flush"), this.names := [], this.msg := "", this.msgBad := false, this.hovered := 0
+        this.later := ObjBindMethod(this, "Flush"), this.names := [], this.msg := "", this.msgBad := false, this.hovered := 0, this.picker := ""
         this.values := Profiles.Get(), this.saved := this.values.Clone(), this.current := Profiles.Current()
         this.gui := Gui("-MaximizeBox -Resize", "Fisch macro"), this.gui.BackColor := this.Hex(SettingsUI.Back)
         this.gui.OnEvent("Close", (*) => (this.Leave(() => this.Call("Exit")), true))
@@ -306,7 +340,7 @@ class SettingsUI {
     }
     SetRunning(running, paused := false) {
         if running && !this.running
-            this.Flush(), this.Asking("")
+            this.Flush(), this.Asking(""), this.ClosePicker()
         this.running := !!running, this.paused := running && paused, this.status.Redraw()     ; the colour of the dot
         this.Refresh()
     }
@@ -423,8 +457,8 @@ class SettingsUI {
         this.Row(18, () => f.bad), f.note := this.Text(266, 0, 280, 16, "", SettingsUI.Red, 9)
     }
     ; values: what is saved for each word, if that is something else.
-    List(key, label, help, words := Profiles.Spec[key][2], values := words) {
-        this.Row(28), this.Text(28, 4, 232, 20, label)
+    List(key, label, help, words := Profiles.Spec[key][2], values := words, when := "") {
+        this.Row(28, when), this.Text(28, 4, 232, 20, label)
         this.lists[key] := this.DropList(266, 1, 200, words, (n) => this.Pick(key, values[n])), this.Help(help)
         this.drawn[this.lists[key].Hwnd].values := values
     }
@@ -473,7 +507,7 @@ class SettingsUI {
     }
     PageGeneral() {
         this.Card("Hotkeys")
-        for k in [["Start", "F1"], ["Pause or resume", "F2"], ["Stop", "F3"], ["Exit", "Shift + F3"], ["Show or hide the scan boxes", "F4"]]
+        for k in [["Start", "F1"], ["Pause or resume", "F2"], ["Stop", "F3"], ["Exit", "Shift + F3"], ["Show or hide the scan boxes", "F4"], ["Save a picture for your own colours", "F6"]]
             this.Row(24), this.Text(28, 2, 232, 20, k[1] ":"), this.Text(266, 2, 66, 20, k[2], SettingsUI.Ink)
         this.Button(336, -1, 130, 26, "Scan boxes", (*) => this.Call("Overlay"))
         this.Help("Draws boxes where the macro looks in Roblox, and shows the colour under the mouse. Roblox must be open.")
@@ -529,6 +563,18 @@ class SettingsUI {
         this.Row(20), this.rodFacts := this.Text(28, 2, 510, 18, "", SettingsUI.Soft, 9)
         this.Row(20, () => Profiles.BuiltIn(this.current)), this.Text(28, 2, 510, 18, "This profile always plays its own rod. Copy it to choose another one.", SettingsUI.Soft, 9)
         this.Row(36, () => this.NoFile()), this.noFileHint := this.Text(28, 2, 510, 34, "", SettingsUI.Red, 9)
+        this.Card("Bar colours", bar)
+        own := () => this.values["Colours"] = "Own"
+        this.List("Colours", "Colours to look for:", "Recommended fits the normal look of the rod. With a skin, or if the macro does not follow the bar, pick your own.", ["Recommended", "My own colours", "None: look for lines"], ["Recommended", "Own", "Lines"])
+        this.Row(24, () => this.values["Colours"] = "Lines"), this.Text(28, 2, 510, 18, "For a skin or an unknown rod. Finds edges, not colours. Less exact, and it needs the right Control.", SettingsUI.Soft, 9)
+        this.Row(24, () => this.values["Colours"] = "Recommended"), this.Text(28, 2, 510, 18, "Do you use a skin, or does the macro not follow the bar? Choose My own colours.", SettingsUI.Soft, 9)
+        for text in ["Cast and reel one fish by yourself. Press F6 while you can see the bar and the fish marker.", "Press the button below. It shows that picture."
+            , "Click the bar, then the marker. The window tells you each step and checks the result."]
+            this.Row(20, own), this.Text(28, 0, 510, 18, A_Index ".  " text, SettingsUI.Ink, 9)
+        this.Row(34, own), this.Button(266, 4, 200, 26, "Pick colours...", (*) => this.OpenPicker(), "blue"), this.pickHint := this.Text(28, 8, 232, 20, "", SettingsUI.Soft, 9)
+        this.Field("OwnTolerance", "Allowed difference:", "Normal: 14. Raise it if the bar is lost now and then. Lower it if scenery is taken for the bar.", own)
+        this.Card("Minigame key", () => InStr("|Record Breaker|Black Fairy|Oppressor|", "|" this.values["Rod"] "|"))
+        this.List("ActionKey", "Special action:", "The key for Special Action in the settings of Fisch. This rod needs it at the right moment.")
         this.Card("Control bar", bar)
         this.Field("Control", "Control:", "The value on your rod's card in the game, with bait and enchants. 0.2 means 20%. More Control makes the bar wider.")
         this.Row(26), this.Text(28, 3, 232, 20, "Bar width:"), this.bar := this.Own("Text", 266, 1, 200, 22, "bar", {seen: ""}, "+0x10D")
@@ -548,7 +594,36 @@ class SettingsUI {
         "Tranquility Rod", "Presses D F J K when a note reaches the line.",
         "Dreambreaker", "Notices when the controls are swapped, and swaps too.",
         "Requiem", "Presses and lets go every 0.2 seconds for the bonus.",
-        "MiguRod", "Moves the bar away from the ! marks. Does not play the Shift counterattack.")
+        "MiguRod", "Moves the bar away from the ! marks. Does not play the Shift counterattack.",
+        "Bellona's Waraxe", "Reels both fish at once: left button for the left bar, right button for the right one.",
+        "Stellarwave Melody", "Clicks the zodiac signs in the order in which they show up, and follows the fish.",
+        "Oppressor", "Follows the fish and presses the action key when the corners around the ball close in.",
+        "Record Breaker", "Follows the fish and presses the action key when the notch is on the yellow part.",
+        "Black Fairy", "Follows the fish and presses the action key when the knife is over the star.",
+        "Xorcist", "Follows the fish and right-clicks every 4 seconds to spend static.",
+        "Castbound", "Follows the fish and the bar while it gets narrower.",
+        "Lullaby", "Presses only while a part of the ring is lit, because other presses cost progress.",
+        "Remembrance", "Follows the white fish.",
+        "Chasm-Stalker", "Follows the fish, also through the whirlpools.",
+        "Noiseform", "Follows the fish and goes to the zone that the big sign shows.",
+        "Doomsekkar Rod", "Keeps the bar on the fish. The fish sets off the bombs by itself.",
+        "Tryhard Rod", "Follows the fish with a very narrow bar. The rod needs a Control enchantment.",
+        "Nates Blade", "Follows the fish and the bar while it gets wider.",
+        "Ruinous Oath", "Follows the fish and the bar, which gets narrower and turns red.",
+        "Halibut Harpoon", "Keeps the fish and the ! of the next harpoons in the bar together, if they fit.",
+        "Webweaver Rod", "Keeps the bar on the fish. The venom works by itself.",
+        "Fabulous Rod", "Follows the fish and the bar while it changes its width.",
+        "D.R.E.D.", "Keeps both fish on the bar if they fit, otherwise the nearer one.",
+        "Verdant Oath", "Keeps the fish in the green part, away from the wood on both sides.",
+        "Astraeus Serenade", "Keeps the bar on the fish. The stars hit by themselves.",
+        "Masterline Rod", "Keeps the bar on the fish. The rays hit by themselves.")
+    ; Things in a minigame that the macro finds by their colour, so a skin can hide them.
+    static GameMarks := Map(
+        "Pinion's Aria", "a falling note",
+        "MiguRod", "the dark outline of a ! mark",
+        "Halibut Harpoon", "the round badge with the !",
+        "Record Breaker", "the yellow part of the ring",
+        "Black Fairy", "the green top of the knife")
     NoFile() => this.values["Rod"] != "" && !FileExist(SettingsUI.RodFiles this.values["Rod"] ".ahk")
     HasBar() => this.values["Rod"] != "Tranquility Rod" || this.NoFile()     ; without its file: normal reeling
     PageFaq() {
@@ -564,7 +639,7 @@ class SettingsUI {
             , "Why does it shake only sometimes?", "Smart shakes only if the reel bar does not come by itself.")
         this.Answers("Reeling"
             , "The bar goes past the fish.", "Lower Brake on the Minigame page by 0.1."
-            , "The macro does not follow the bar.", "Some rods and skins have other colours. Press F4 and hold the mouse over the bar and its arrow to read them. Then add a line to BAR_SKINS in FischMacro.ahk, or change Skins in the file of your rod."
+            , "The macro does not follow the bar.", "Some rods and skins have other colours. On the Minigame page, choose My own colours and follow the three steps."
             , "The scan boxes are in the wrong place.", "Press F4 during a fight. The lower box should fit the reel track. If it does not, change R_BAR in FischMacro.ahk, save the file and press F3.")
     }
     PageAbout() {
@@ -577,11 +652,156 @@ class SettingsUI {
         this.Card("Credits")
         for text in ["The rules of the rods come from fischipedia.org."
             , "The lane layout for Tranquility Rod and the click speed for Requiem come from DeepFish by Yato."
+            , "From DeepFish by Yato also come the idea to look for lines, the meaning of the signs of Noiseform and some bar colours."
             , "Shaking with only the keyboard follows what FischMate does."
             , "No code was copied from DeepFish or FischMate."
-            , "The first colours and screen areas come from public Fisch macros and from measurements in the game."]
+            , "The first colours and screen areas come from public Fisch macros and from measurements in the game."
+            , "Bar colours of 14 rods and the layout of Stellarwave Melody and Lullaby: FischMacro by NoOnesZ (MIT licence)."
+            , "The place of Black Fairy's knife and the buttons for Bellona's Waraxe: FischFlow by Dimasbdev."]
             this.Para(text, , "•")
     }
+
+    ; --- Colour picker: shows the picture that F6 saved, at its real size, and guides through it ---
+    static Picture := A_ScriptDir "\FischBar.bmp"
+    static PictureTop := 0.25, PictureHigh := 0.67, BarAt := 0.8555     ; as shares of the game's height; see PICTURE
+    OpenPicker() {
+        if this.running
+            return
+        if !FileExist(SettingsUI.Picture)
+            return this.Say("There is no picture yet. Reel a fish by yourself and press F6 in the game.", true)
+        this.ClosePicker(), this.Say("")
+        raw := FileRead(SettingsUI.Picture, "RAW"), w := NumGet(raw, 18, "Int"), h := NumGet(raw, 22, "Int")
+        old := this.on, was := this.into, S := SettingsUI
+        g := Gui("+Owner" this.gui.Hwnd " -DPIScale -MinimizeBox", "Pick your colours"), g.BackColor := this.Hex(S.Bar)
+        g.OnEvent("Close", (*) => this.ClosePicker())
+        for item in [[20, 1], [35, this.Bgr(S.Back)], [36, this.Bgr(S.Ink)]]       ; dark title bar
+            try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", g.Hwnd, "UInt", item[1], "Int*", item[2], "UInt", 4)
+        p := this.picker := {gui: g, raw: raw, w: w, h: h, step: 1, bar: [], fish: [], game: [], barY: 0, fishY: -22, ready: false, keys: []}
+        this.on := g, this.into := [], u := S.Scale
+        for part in [["bar", "1  Bar"], ["fish", "2  Fish marker"], ["game", "3  Minigame"]]
+            if A_Index < 3 || S.GameMarks.Has(this.values["Rod"])
+                p.keys.Push(this.Button(12 + 142 * (A_Index - 1), 10, 134, 30, part[2], this.PickStep.Bind(this, A_Index), "plain", , , S.Bar))
+        this.Button(446, 10, 112, 30, "Undo click", (*) => this.PickUndo(), "plain", , , S.Bar)
+        p.use := this.Button(570, 10, 172, 30, "Use these colours", (*) => this.PickUse(), "blue", , , S.Bar)
+        this.Button(754, 10, 90, 30, "Cancel", (*) => this.ClosePicker(), "plain", , , S.Bar)
+        this.Font(10.5, S.Ink), p.text := this.Put("Text", 14, 50, 830, 42, "+0x80 Background" this.Hex(S.Bar))
+        p.top := Round(98 * u), p.lines := []
+        for colour in [S.Green, S.Green, S.Accent]       ; where the macro sees the bar's ends and the marker
+            p.lines.Push(g.Add("Text", "x0 y0 w3 h40 Hidden Background" this.Hex(colour)))
+        p.pic := g.Add("Picture", "x0 y" p.top " w" w " h" h " +0x4000000", S.Picture)
+        p.pic.OnEvent("Click", (*) => Clicked()), p.pic.OnEvent("DoubleClick", (*) => Clicked())
+        this.on := old, this.into := was, this.PickStep(1)
+        g.Show((this.HasOwnProp("quiet") ? "Hide" : "") " w" Max(w, Round(860 * u)) " h" p.top + h)
+        Clicked() {
+            at := Buffer(8), DllCall("GetCursorPos", "Ptr", at), DllCall("ScreenToClient", "Ptr", p.pic.Hwnd, "Ptr", at)
+            this.PickAt(NumGet(at, 0, "Int"), NumGet(at, 4, "Int"))
+        }
+    }
+    ClosePicker() {
+        if !p := this.picker
+            return
+        this.picker := ""
+        for hwnd, b in this.drawn.Clone()                ; its buttons are gone too
+            if b.ctrl.Gui.Hwnd = p.gui.Hwnd
+                this.drawn.Delete(hwnd)
+        p.gui.Destroy()
+    }
+    PickStep(n, *) {
+        p := this.picker, p.step := n
+        this.PickSay(n = 1 ? "Click the coloured bar, at the middle of its height and beside the arrow. If it has several colours, click each one (up to 6)."
+            : n = 2 ? "Click the thin fish marker where it sticks out above or below the bar, not the small fish picture."
+            : "Click " SettingsUI.GameMarks.Get(this.values["Rod"], "") ". If you cannot see it, press F6 again at the right moment, or leave this step out.")
+    }
+    PickSay(text, colour := SettingsUI.Ink) {
+        p := this.picker, p.text.SetFont("c" this.Hex(colour)), this.SetText(p.text, text)
+        for key in p.keys {
+            list := p.%["bar", "fish", "game"][A_Index]%, name := ["1  Bar", "2  Fish marker", "3  Minigame"][A_Index]
+            this.Change(key, name (list.Length ? "  (" list.Length ")" : ""), , A_Index = p.step ? "blue" : "plain")
+        }
+        p.ready := p.bar.Length && p.fish.Length, this.Enable(p.use, p.ready)
+    }
+    PickAt(x, y) {
+        p := this.picker
+        if x < 0 || y < 0 || x >= p.w || y >= p.h
+            return
+        c := NumGet(p.raw, 54 + ((p.h - 1 - y) * p.w + x) * 4, "UInt") & 0xFFFFFF, hex := this.Hex(c)
+        high := (SettingsUI.PictureTop + y / p.h * SettingsUI.PictureHigh - SettingsUI.BarAt) * 1080     ; from the normal bar, in pixels at 1080
+        list := p.%["bar", "fish", "game"][p.step]%
+        for old in list
+            if this.Close(old, hex, 3)
+                return this.PickSay("You already have this colour. Click another place.", SettingsUI.Orange)
+        if list.Length >= 6
+            return this.PickSay("Six colours are the most. Undo one first.", SettingsUI.Orange)
+        if p.step = 1 {
+            if !p.bar.Length {                           ; a click that is a little off means the usual height
+                usual := this.Call("BarHeight"), usual := usual = "" ? 0 : usual
+                p.barY := Round(Abs(high - usual) <= 18 ? usual : high)
+            } else if Abs(high - p.barY) > 24
+                return this.PickSay("That is too far above or below your first click. Click on the bar.", SettingsUI.Orange)
+        } else if p.step = 2 {
+            if !p.bar.Length
+                return (this.PickStep(1), this.PickSay("The bar comes first: click its colour.", SettingsUI.Orange))
+            if Abs(high - p.barY) > 32
+                return this.PickSay("That is not the marker. It is the thin upright line that crosses the bar. Click just above or below the bar.", SettingsUI.Orange)
+            for old in p.bar
+                if this.Close(old, hex, 14)
+                    return this.PickSay("This is the colour of the bar. Click the marker just above or below the bar.", SettingsUI.Orange)
+            if !p.fish.Length
+                p.fishY := Round(Max(-30, Min(30, high - p.barY)))
+        }
+        list.Push(hex), this.PickCheck()
+    }
+    Close(a, b, tol) {
+        a := Integer("0x" a), b := Integer("0x" b)
+        return Max(Abs((a >> 16) - (b >> 16)), Abs((a >> 8 & 255) - (b >> 8 & 255)), Abs((a & 255) - (b & 255))) <= tol
+    }
+    PickUndo() {
+        list := this.picker.%["bar", "fish", "game"][this.picker.step]%
+        if list.Length
+            list.Pop()
+        this.PickCheck()
+    }
+    PickValues() {
+        p := this.picker, v := this.values.Clone(), v["Colours"] := "Own", v["OwnBarY"] := p.barY, v["OwnFishY"] := p.fishY
+        for key in ["OwnBar", "OwnFish", "OwnGame"] {
+            text := ""
+            for c in p.%["bar", "fish", "game"][A_Index]%
+                text .= (text = "" ? "" : ",") c
+            v[key] := text
+        }
+        return v
+    }
+    ; Lets the macro read the picture with these colours, shows where it sees the bar, and says what to do next.
+    PickCheck() {
+        p := this.picker, S := SettingsUI, found := this.Call("TestLook", this.PickValues())
+        for line in p.lines
+            line.Visible := false
+        if !p.bar.Length || !p.fish.Length
+            return p.bar.Length ? this.PickSay("Good. More colours in the bar? Click them too. Then press `"2  Fish marker`".") : this.PickStep(p.step)
+        if !IsObject(found)
+            return this.PickSay("Picked. Press `"Use these colours`".")
+        y := p.top + ((S.BarAt + p.barY / 1080 - S.PictureTop) / S.PictureHigh) * p.h - 20
+        for x in [found.left, found.right, found.fish]
+            if x != ""
+                p.lines[A_Index].Move(Round(x * p.w) - 1, Round(y)), p.lines[A_Index].Visible := true
+        if found.left = ""
+            this.PickSay("The bar is not found yet. Press `"1  Bar`" and click more of its colours, left and right of the marker.", S.Orange)
+        else if found.fish = ""
+            this.PickSay("The bar is found, the marker is not. Press `"2  Fish marker`", undo, and click the middle of the thin line again.", S.Orange)
+        else if found.fish < found.left - 0.01 || found.fish > found.right + 0.01 || found.wide > 0.97
+            this.PickSay("Something else has these colours too. The lines show what was found. Undo the last click, or lower the allowed difference.", S.Orange)
+        else
+            this.PickSay("Bar and marker are found: the bar is " Round(100 * found.wide) "% of the track. The lines should be at both ends of the bar and on the marker."
+                . (p.keys.Length > 2 && !p.game.Length ? " Next: `"3  Minigame`", if its colour is different too." : " If so, press `"Use these colours`"."), S.Green)
+    }
+    PickUse() {
+        if !this.picker.ready
+            return
+        for key, v in this.PickValues()
+            this.values[key] := v
+        this.ClosePicker(), this.Flush()
+    }
+
     static ShakeHelp := Map(
         "Disabled", "Never presses a key. For rods with 100% Lure Speed or more.",
         "Shake", "Shakes right after the cast, until the fight starts.",
@@ -723,6 +943,8 @@ class SettingsUI {
     Mine(hwnd) => hwnd = this.gui.Hwnd || DllCall("IsChild", "Ptr", this.gui.Hwnd, "Ptr", hwnd)
     ; Enter presses the focused button, or confirms what was typed. Escape cancels a question.
     Key(wParam, lParam, msg, hwnd) {
+        if this.picker && wParam = 27 && WinActive(this.picker.gui)
+            return (this.ClosePicker(), 0)
         if !this.Mine(hwnd)
             return
         b := this.drawn.Get(hwnd, "")
@@ -937,9 +1159,10 @@ class SettingsUI {
         rod := this.RodLine(), b := this.drawn[this.bar.Hwnd], seen := v["Control"] " " v["Rod"]
         this.SetText(this.rodHint, U.RodHelp.Get(v["Rod"], ""))
         this.SetText(this.rodFacts, rod[2] = "" ? "See the rod's card for its Lure Speed and Control."
-            : "The rod alone has " rod[2] "% Lure Speed and " Profiles.Show(rod[3]) " Control.")
+            : "The rod alone has " rod[2] (rod[2] is Number ? "%" : "") " Lure Speed and " Profiles.Show(rod[3]) " Control.")
         this.SetText(this.noFileHint, "The file rods\" v["Rod"] ".ahk is missing, so this rod gets normal reeling. Download the file and press F3, or choose Other rod.")
-        this.SetText(this.barHint, Round(100 * Min(1, 0.3 + v["Control"])) "% of track")
+        this.SetText(this.pickHint, v["OwnBar"] = "" || v["OwnFish"] = "" ? "Not picked yet: uses Recommended." : "Picked: bar, marker" (v["OwnGame"] = "" ? "." : " and minigame."))
+        this.SetText(this.barHint, Round(100 * Max(0.02, Min(1, 0.3 + v["Control"]))) "% of track")
         if b.seen != seen
             b.seen := seen, this.bar.Redraw()
         dirty := !run && !this.msgBad && this.Dirty(), b := this.drawn[this.note.Hwnd]
@@ -1044,7 +1267,7 @@ class SettingsUI {
             p := this.pages[this.page], part := (y2 - y1) / Max(1, p.height), Box(x1, y1, x2, y2, U.Back)
             Box(x1 + d, y1 + p.scroll * part, x2 - d, y1 + (p.scroll + U.ViewH) * part, hot ? 0x565656 : U.Hot)
         case "bar":                                  ; the reel track with the control bar and a fish
-            size := (x2 - x1) * Min(1, 0.3 + this.values["Control"]), mid := (x1 + x2) / 2, y := (y1 + y2) / 2
+            size := (x2 - x1) * Max(0.02, Min(1, 0.3 + this.values["Control"])), mid := (x1 + x2) / 2, y := (y1 + y2) / 2
             Box(x1, y1, x2, y2, U.Deep, U.Edge), Box(mid - size / 2, y1 + 3 * d, mid + size / 2, y2 - 3 * d, this.RodLine()[4])
             DllCall("SetDCPenColor", "Ptr", dc, "UInt", this.Bgr(U.Deep)), DllCall("SetDCBrushColor", "Ptr", dc, "UInt", this.Bgr(U.Deep))
             DllCall("Ellipse", "Ptr", dc, "Int", Round(mid - 9 * d), "Int", Round(y - 4 * d), "Int", Round(mid + 7 * d), "Int", Round(y + 5 * d))

@@ -5,14 +5,15 @@ RODS["MiguRod"] := MiguRod
 class MiguRod extends ReelController {
     static WARN := 0.8                           ; seconds after a mark shows up until it matters
     ; Bread bar without arrows and a pale marker, from the picture on fischipedia.org.
-    static Skins := [[0xEAA96C, 8, 0, -1, 0xFDD7C5, 5]]
+    ; The other three are from the user's screenshot.
+    static Skins := [[0xEAA96C, 8, 0, -1, 0xFDD7C5, 5], [0xE0A66F, 14, 0, -1, 0xF9D4C7, 16], [0xE9B681, 14, 0, -1, 0xF9D4C7, 16], [0xD1935B, 14, 0, -1, 0xF9D4C7, 16]]
     Stretch := true
     marks := []                                  ; [position, first seen, last seen]
     Look(area, now) {
         y := area.h // 2, x := 0, from := -1
         while x <= area.w {                      ; both outlines of a mark are dark red
             p := x < area.w ? area.Px(x, y) : 0
-            if (p >> 16) >= 0x28 && (p >> 16) <= 0x78 && (p >> 8 & 255) < 0x28 && (p & 255) < 0x28 {
+            if ownGame.Length ? OneOf(p, ownGame) : (p >> 16) >= 0x28 && (p >> 16) <= 0x78 && (p >> 8 & 255) < 0x28 && (p & 255) < 0x28 {
                 if from < 0
                     from := x
                 to := x

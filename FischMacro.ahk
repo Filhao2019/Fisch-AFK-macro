@@ -40,6 +40,7 @@ global SHAKE_MAX    := 40000        ; ms from the bobber landing to the reel bar
 global MAX_RESETS   := 5            ; resets in a row without a fight = stop with a message
 global ROD_SLOT     := "1"          ; hotbar key, used to re-equip after a stall
 global LOG_ON       := true         ; FischMacro.log: states, resets, learned delay
+global ACTION_KEY   := "Shift"      ; Roblox key for "Special Action", for rods that need it
 
 ; --- Screen ---
 global WIN         := "ahk_exe RobloxPlayerBeta.exe"
@@ -85,8 +86,35 @@ global RODS := Map()
 #Include "*i %A_LineFile%\..\rods\Dreambreaker.ahk"
 #Include "*i %A_LineFile%\..\rods\Requiem.ahk"
 #Include "*i %A_LineFile%\..\rods\MiguRod.ahk"
+#Include "*i %A_LineFile%\..\rods\Bellona's Waraxe.ahk"
+#Include "*i %A_LineFile%\..\rods\Stellarwave Melody.ahk"
+#Include "*i %A_LineFile%\..\rods\Oppressor.ahk"
+#Include "*i %A_LineFile%\..\rods\Record Breaker.ahk"
+#Include "*i %A_LineFile%\..\rods\Black Fairy.ahk"
+#Include "*i %A_LineFile%\..\rods\Xorcist.ahk"
+#Include "*i %A_LineFile%\..\rods\Castbound.ahk"
+#Include "*i %A_LineFile%\..\rods\Lullaby.ahk"
+#Include "*i %A_LineFile%\..\rods\Remembrance.ahk"
+#Include "*i %A_LineFile%\..\rods\Chasm-Stalker.ahk"
+#Include "*i %A_LineFile%\..\rods\Noiseform.ahk"
+#Include "*i %A_LineFile%\..\rods\Doomsekkar Rod.ahk"
+#Include "*i %A_LineFile%\..\rods\Tryhard Rod.ahk"
+#Include "*i %A_LineFile%\..\rods\Nates Blade.ahk"
+#Include "*i %A_LineFile%\..\rods\Ruinous Oath.ahk"
+#Include "*i %A_LineFile%\..\rods\Halibut Harpoon.ahk"
+#Include "*i %A_LineFile%\..\rods\Webweaver Rod.ahk"
+#Include "*i %A_LineFile%\..\rods\Fabulous Rod.ahk"
+#Include "*i %A_LineFile%\..\rods\D.R.E.D..ahk"
+#Include "*i %A_LineFile%\..\rods\Verdant Oath.ahk"
+#Include "*i %A_LineFile%\..\rods\Astraeus Serenade.ahk"
+#Include "*i %A_LineFile%\..\rods\Masterline Rod.ahk"
 #Include ui\SettingsUI.ahk
 global rodPlay := ReelController, allSkins := BAR_SKINS
+global ownLook := ""                             ; the user's own bar colours, or "" for the recommended ones
+global ownGame := []                             ; the same for a thing in the minigame, or none
+global useLines := false                         ; look for the edges of the bar, not for its colours
+global barDy := 0                                ; how much lower than in its LOOK the bar was found
+global heldRight := false, tapped := ""          ; right button down, key that is down for a moment
 
 global running := false, paused := false, held := false
 global looping := false, navOn := false           ; main loop active, UI navigation switched on
@@ -102,7 +130,7 @@ global delay := DelayLearner(RELEASE_LEAD / 1000), releaseLead := delay.value
 global waited := false                           ; the cast now running follows a catch
 global overlay := [], cw := 0, ch := 0, cx0 := 0, cy0 := 0
 global panel := ""                               ; the window
-OnExit((*) => (MouseHold(false), NavOff(), panel ? panel.Flush() : 0, 0))
+OnExit((*) => (MouseHold(false), TapUp(), NavOff(), panel ? panel.Flush() : 0, 0))
 
 ; Not when another script (tests\rods.ahk) includes this file.
 if A_LineFile = A_ScriptFullPath {
@@ -111,7 +139,8 @@ if A_LineFile = A_ScriptFullPath {
     NavRestore()
     panel := SettingsUI({Start: (*) => StartMacro(), Pause: (*) => PauseMacro(), Stop: (*) => Quit(() => Reload())
         , Overlay: (*) => ToggleOverlay(), OpenLog: (*) => OpenLog(), Exit: (*) => Quit(() => ExitApp())
-        , Changed: (a*) => ApplySettings(a[a.Length])})
+        , Changed: (a*) => ApplySettings(a[a.Length])
+        , TestLook: (a*) => TestLook(a[a.Length]), BarHeight: (*) => HasProp(rodPlay, "LOOK") ? rodPlay.LOOK.dy : 0})
     panel.Show(WinActive(WIN) ? "NoActivate" : "")      ; after F3 the game keeps the focus
     Status("Ready")
 }
@@ -124,13 +153,31 @@ ApplySettings(m) {
     SMART_WAIT := m["SmartWait"], INSTANT_HOLD := m["InstantHold"], shook := false
     AUTO_LEAD := m["AutoLead"], REEL_LAG := m["ReelLag"], BAR_ACCEL := m["BarAccel"], BRAKE := m["Brake"]
     CATCH_PAUSE := m["CatchPause"], STALL_MS := m["StallMs"], SHAKE_MAX := m["ShakeMax"]
-    MAX_RESETS := m["MaxResets"], ROD_SLOT := m["RodSlot"], LOG_ON := m["LogOn"]
+    MAX_RESETS := m["MaxResets"], ROD_SLOT := m["RodSlot"], LOG_ON := m["LogOn"], ACTION_KEY := m["ActionKey"]
     rodPlay := RODS.Has(ROD) ? RODS[ROD] : ReelController
+    ownLook := m["Colours"] = "Own" ? PickedLook(m) : "", ownGame := [], barDy := 0
+    useLines := m["Colours"] = "Lines" && !HasMethod(rodPlay, "Play")
+    if ownLook
+        for c in StrSplit(m["OwnGame"], ",")
+            ownGame.Push([Integer("0x" c), m["OwnTolerance"]])
     BAR_SKINS := allSkins.Clone(), BAR_SKINS.InsertAt(1, rodPlay.Skins*), skinSeen := BAR_SKINS[1]
     barWidth := "", catchPause := pauseOk := CATCH_PAUSE, pauseSettled := false, waited := false
     delay := DelayLearner(RELEASE_LEAD / 1000), releaseLead := delay.value
     if AUTO_LEAD
         try releaseLead := delay.value := Clamp(Number(IniRead(SAVE_FILE, "Learned", "DelayMs")), 5, 1000) / 1000
+}
+
+; What the user picked in the window, in the form of a rod's LOOK. "" if a colour is missing.
+PickedLook(m) {
+    bar := [], fish := []
+    for c in StrSplit(m["OwnBar"], ",", " ")
+        bar.Push([Integer("0x" c), m["OwnTolerance"]])
+    for c in StrSplit(m["OwnFish"], ",", " ")
+        fish.Push([Integer("0x" c), m["OwnTolerance"]])
+    if !bar.Length || !fish.Length
+        return ""
+    y := m["OwnFishY"]                           ; the marker was picked there; a little up and down too
+    return {dy: m["OwnBarY"], bar: bar, fish: fish, rows: [-7, 0, 7], marks: [y - 3, y, y + 3]}
 }
 
 ; ===== HOTKEYS =========================================================
@@ -139,6 +186,7 @@ F2::PauseMacro()
 F3::Quit(() => Reload())
 +F3::Quit(() => ExitApp())
 F4::ToggleOverlay()
+F6::SavePicture()
 
 StartMacro() {
     global running, paused, fails
@@ -580,8 +628,12 @@ Reel() {
 ; Reads one row through the middle of the reel track. Results are 0..1 along the
 ; track, "" when not seen: fish centre, edges of the white bar, arrow centre.
 ReadTrack(area, skin, &fish, &left, &right, &arrow) {
-    if HasMethod(rodPlay, "Track")               ; this rod's bar is not one colour
+    if useLines
+        return ReadLines(area, &fish, &left, &right, &arrow)
+    if !ownLook && HasMethod(rodPlay, "Track")   ; this rod's bar is not one colour
         return rodPlay.Track(area, &fish, &left, &right, &arrow)
+    if ownLook || HasProp(rodPlay, "LOOK")
+        return ReadLook(area, ownLook ? ownLook : rodPlay.LOOK, &fish, &left, &right, &arrow)
     fish := left := right := arrow := ""
     w := area.w, f1 := -1, f2 := -1, l := -1, r := -1, a1 := -1, a2 := -1, mark := Marker(skin), flash := rodPlay.Flash
     for part in [0.5, 0.3, 0.7] {                ; other rows only if the marker is hidden
@@ -612,8 +664,181 @@ ReadTrack(area, skin, &fish, &left, &right, &arrow) {
         arrow := (a1 + a2) / 2 / w
 }
 
-; Where to look for the reel track: a rod with a taller marker has its own ZONE.
-BarZone() => HasProp(rodPlay, "ZONE") ? rodPlay.ZONE : R_BAR
+; Where to look for the reel track: a rod with a taller marker has its own ZONE, one with a LOOK
+; gets the whole height of the marker around its bar.
+BarZone() => ownLook ? LookZone(ownLook) : HasProp(rodPlay, "LOOK") ? LookZone(rodPlay.LOOK, barDy) : useLines ? LookZone({dy: 0}, barDy) : HasProp(rodPlay, "ZONE") ? rodPlay.ZONE : R_BAR
+LookZone(look, down := 0) => [0.2969, 0.8555 + (look.dy + down - 33) / 1080, 0.7031, 0.8555 + (look.dy + down + 33) / 1080]
+; In videos the same bar stands at different heights, so these are tried too (pixels at 1080).
+Heights() {
+    list := [0], own := HasProp(rodPlay, "LOOK") ? rodPlay.LOOK.dy : 0
+    for dy in HasProp(rodPlay, "LOOK") && HasProp(rodPlay.LOOK, "also") ? rodPlay.LOOK.also : [0, -30, -44, 18]
+        if Abs(dy - own) > 5
+            list.Push(dy - own)
+    return list
+}
+
+; Reads a bar that has a LOOK: an object with
+;   dy      how much lower than the normal bar it stands, in pixels at 1920 x 1080
+;   bar     its colours, as [colour, tolerance], or a function that says yes or no to a pixel
+;   bar2, fish2   darker shades, only tried if the others are not found, because the track has them too
+;   also    other heights to try, if the usual ones do not fit
+;   faint   true = if the marker's colour is not found, take a greyish one that stands out from both sides
+;   side    the marker must also be lighter or darker than the places this many pixels beside it
+;   gap     the marker and pictures on the bar hide up to 50 pixels of it; less if something bright is near
+;   rows    where to look for them, in pixels from the middle of the bar
+;   fish    colours of the marker, and marks: rows where to look for it. Best above and below the
+;           bar (it is 18 pixels to each side), where only the marker is
+ReadLook(area, look, &fish, &left, &right, &arrow) {
+    left := right := arrow := "", w := area.w, u := ch / 1080, mid := area.h / 2
+    rows := [], need := (look.rows.Length + 1) // 2
+    for y in look.rows
+        rows.Push(Clamp(Round(mid + y * u), 0, area.h - 1))
+    fish := FindMark(area, look.fish, look.marks, , HasProp(look, "side") ? look.side * u : 0)
+    if fish = "" && HasProp(look, "faint") && look.faint
+        fish := FindMark(area, IsFaint, look.marks, , 9 * u)
+    if fish = "" && HasProp(look, "marks2")
+        fish := FindMark(area, look.fish, look.marks2)
+    if fish = "" && HasProp(look, "fish2")
+        fish := FindMark(area, look.fish2, look.marks, , 9 * u)
+    Hit(x) {
+        hits := 0
+        for y in rows
+            if OneOf(area.Px(x, y), look.bar) && ++hits >= need
+                return true
+        return false
+    }
+    if span := Widest(w, Hit, (HasProp(look, "gap") ? look.gap : 50) * u, 10 * u)
+        left := span[1] / w, right := Min(1, (span[2] + 2) / w)
+    else if HasProp(look, "bar2") && span := Widest(w, x => OneOf(area.Px(x, rows[1]), look.bar2) && OneOf(area.Px(x, rows[rows.Length]), look.bar2), 50 * u, 10 * u)
+        left := span[1] / w, right := Min(1, (span[2] + 2) / w)
+}
+; The widest stretch of columns that pass test(x), as [first, last] or "". Pieces up to gap apart belong
+; together: the marker, arrows and pictures lie on the bar.
+Widest(w, test, gap, inner) {
+    x := 0, from := -1, to := -1, l := 0, r := -1, solid := 0, best := 0, one := -1, last := -1, n := 0
+    while x < w + 2 {
+        if x < w && test(x)
+            one := one < 0 ? x : one, last := x, n++
+        else if one >= 0 && (x >= w || x - last > inner) {
+            if n >= 3 {                          ; a piece; less is an outline or a stray pixel
+                if from < 0 || one - to > gap
+                    from := one, solid := 0
+                to := last, solid += n
+                if solid > best && solid * 2 > (to - from) * 0.35     ; not a few pieces far apart
+                    best := solid, l := from, r := to
+            }
+            one := -1, n := 0
+        }
+        x += 2
+    }
+    return r - l >= 8 * ch / 1080 ? [l, r] : ""
+}
+OneOf(p, colours) {
+    if !(colours is Array)
+        return colours(p)
+    for c in colours
+        if Near(p, c[1], c[2])
+            return true
+    return false
+}
+; Middle of the narrow upright thing that has one of the colours in all rows (one may be hidden if
+; there are three or more), as a share of the track, or "".
+FindMark(area, colours, marks, step := 2, side := 0) {
+    x := Round(0.012 * area.w)                   ; the frame of the track can look like a marker
+    step := ch < 1000 ? 1 : step                 ; in a small window the marker is only a few pixels wide
+    Thin(x, y) => !side || Abs((l := Lum(area.Px(Max(0, Round(x - side)), y))) - (m := Lum(area.Px(x, y)))) > 20 && Abs((r := Lum(area.Px(Min(w - 1, Round(x + side)), y))) - m) > 20 && (l > m) = (r > m)
+    w := area.w, u := ch / 1080, mid := area.h / 2, rows := [], best := 0, at := ""
+    for y in marks
+        rows.Push(Clamp(Round(mid + y * u), 0, area.h - 1))
+    need := rows.Length - (rows.Length > 2), from := -1, to := -1, sum := 0
+    while x < w + 8 {
+        hits := 0
+        if x < 0.988 * w
+            for y in rows
+                if OneOf(area.Px(x, y), colours) && Thin(x, y)
+                    hits++
+                else if A_Index - hits > rows.Length - need
+                    break
+        if hits >= need {
+            if from < 0
+                from := x, sum := 0
+            to := x, sum += hits
+        } else if from >= 0 && x - to > 4 {
+            if to - from <= 40 * u && to - from >= step && sum > best
+                best := sum, at := (from + to) / 2 / w
+            from := -1
+        }
+        x += step
+    }
+    return at
+}
+; The normal marker with a tint from light or effects: greyish and neither dark nor light.
+IsFaint(p) => Max(p >> 16, p >> 8 & 255, p & 255) - Min(p >> 16, p >> 8 & 255, p & 255) <= 0x20 && Lum(p) >= 0xA0 && Lum(p) <= 0x140
+Lum(p) => (p >> 16) + (p >> 8 & 255) + (p & 255)
+Grey(p, lo, hi) => Max(p >> 16, p >> 8 & 255, p & 255) <= hi && Min(p >> 16, p >> 8 & 255, p & 255) >= lo && Max(p >> 16, p >> 8 & 255, p & 255) - Min(p >> 16, p >> 8 & 255, p & 255) <= 18
+; Places where the brightness jumps by at least gain (0 to 765) between two columns in enough rows: the
+; upright edges of things. out.up tells which of them go from dark to light. rows are pixels from the middle at 1080.
+Edges(area, rows, gain, need, far := 4) {
+    out := [], out.up := [], u := ch / 1080, ys := [], x := 0, end := area.w - Round(far * u) - 1, d := Max(2, Round(far * u)), best := 0, at := 0, last := -9, way := 0
+    for y in rows
+        ys.Push(Clamp(Round(area.h / 2 + y * u), 0, area.h - 1))
+    while x < end {
+        up := down := 0
+        for y in ys {
+            step := Lum(area.Px(x + d, y)) - Lum(area.Px(x, y))
+            up += step >= gain, down += step <= -gain
+            if A_Index - Max(up, down) > ys.Length - need
+                break                            ; it cannot become an edge any more
+        }
+        if (n := Max(up, down)) >= need {
+            if last >= 0 && (x - last > d + 1 || way != (up > down))     ; the sides of the thin marker are close together
+                out.Push(at / best), out.up.Push(way), best := at := 0
+            way := up > down
+            best += n, at += n * (x + d / 2), last := x
+        }
+        x += 1
+    }
+    if best
+        out.Push(at / best), out.up.Push(way)
+    return out
+}
+; Reads bar and marker by their upright edges, whatever colours they have. The marker is two edges close
+; together; the ends of the bar are two edges about as far apart as the bar is wide. The idea to use edges
+; comes from DeepFish by Yato.
+ReadLines(area, &fish, &left, &right, &arrow) {
+    static was := {t: -9.0, left: 0, fish: 0.5}
+    fish := left := right := arrow := "", w := area.w, u := ch / 1080, list := Edges(area, [-14, -10, -5, 0, 5, 10, 14], 54, 5)
+    wide := barWidth != "" ? barWidth : Clamp(0.30 + CONTROL, 0.05, 1), best := 9, mark := 0, now := Clock(), fresh := now - was.t < 0.3
+    outer := Edges(area, [-26, -22, 22, 26], 40, 2)     ; only the marker sticks out of the bar
+    Sticks(x) {
+        for o in outer
+            if Abs(o - x) <= 4 * u
+                return true
+        return false
+    }
+    loop list.Length - 1 {
+        gap := (list[A_Index + 1] - list[A_Index]) / u, at := (list[A_Index] + list[A_Index + 1]) / 2 / w
+        if gap < 3 || gap > 20 || list.up[A_Index] = list.up[A_Index + 1] || at < 0.012 || at > 0.988
+            continue
+        off := (fresh ? Abs(at - was.fish) : Abs(gap - 9) / 100) + 0.2 * (2 - Sticks(list[A_Index]) - Sticks(list[A_Index + 1]))
+        if off < best
+            best := off, mark := A_Index, fish := at
+    }
+    best := (barWidth != "" ? 0.2 : 0.35) * wide
+    for i, a in list
+        for j, b in list
+            if j > i && i != mark && j != mark + 1 && (off := Abs((b - a) / w - wide) + (fresh ? 0.3 * Abs(a / w - was.left) : 0)) < best
+                best := off, left := a / w, right := b / w
+    if left = "" && fresh                        ; one end is hidden: keep to the other one
+        for i, a in list
+            if i != mark && i != mark + 1
+                if Abs(a / w - was.left) < 0.03
+                    left := a / w, right := Min(1, left + wide)
+                else if Abs(a / w - was.left - wide) < 0.03
+                    right := a / w, left := Max(0, right - wide)
+    if left != ""
+        was.t := now, was.left := left, was.fish := fish = "" ? was.fish : fish
+}
 ; Colour and tolerance of the fish marker that goes with a bar look.
 Marker(skin) => skin.Length > 4 ? [skin[5], skin[6]] : [C_FISH, T_FISH]
 
@@ -632,6 +857,7 @@ class ReelController {
     Stretch := false                             ; true = the bar changes its width in a fight
     px := 0.5, pv := 0.0                         ; place and speed when a click sent now takes effect
     dir := 1                                     ; -1 while holding pushes the bar left
+    Reach := 0.0                                 ; if the bar has more to each side than what counts: half of all of it
     __New(width) {
         this.SetWidth(width)
         this.a := BAR_ACCEL, this.lag := REEL_LAG / 1000
@@ -647,7 +873,7 @@ class ReelController {
     Aim(fish, lo) => fish
     ; bar is "" when it cannot be seen: the estimate then runs on by itself.
     Step(fish, bar, dt) {
-        this.t += dt, dt := Clamp(dt, 0.008, 0.1), lo := Min(this.half, 0.5)
+        this.t += dt, dt := Clamp(dt, 0.008, 0.1), lo := Min(Max(this.half, this.Reach), 0.5)
         if this.x = ""
             this.x := bar = "" ? 0.5 : bar, this.pf := fish
         else {
@@ -736,6 +962,33 @@ class ReelController {
         if this.x = ""
             return ""
         return Abs(arrow - gap - this.x) < Abs(arrow + gap - this.x) ? arrow - gap : arrow + gap
+    }
+}
+
+; Something that moves evenly towards a place: a knife, a notch. Fed with where it is, it tells how
+; many seconds are left until it is there, or "" while that is not known.
+class Meeting {
+    seen := []
+    Add(t, x) {
+        if this.seen.Length && (t - this.seen[this.seen.Length][1] > 0.25)
+            this.seen := []                      ; gone for a while: a new one
+        this.seen.Push([t, x])
+        if this.seen.Length > 9
+            this.seen.RemoveAt(1)
+    }
+    In(target, now) {
+        n := this.seen.Length, mt := 0, mx := 0, tt := 0, tx := 0
+        if n < 4
+            return ""
+        for p in this.seen
+            mt += p[1] / n, mx += p[2] / n
+        for p in this.seen
+            tt += (p[1] - mt) ** 2, tx += (p[1] - mt) * (p[2] - mx)
+        this.speed := tt ? tx / tt : 0
+        for p in this.seen                       ; not a straight line: two different things
+            if Abs(p[2] - mx - this.speed * (p[1] - mt)) > 0.02 * Abs(target - this.seen[1][2]) + Abs(this.speed) * 0.02
+                return ""
+        return this.speed ? mt + (target - mx) / this.speed - now : ""
     }
 }
 
@@ -979,11 +1232,45 @@ MouseHold(down) {
         held := down
         Click down ? "Down" : "Up"
     }
+    if !down && heldRight
+        RightHold(false)
     Critical "Off"
+}
+; The second bar of Bellona's Waraxe. MouseHold(false) lets go of this one too.
+RightHold(down) {
+    global heldRight
+    if down != heldRight && (!down || Active()) {
+        heldRight := down
+        Click down ? "Right Down" : "Right Up"
+    }
+}
+; A short press that does not hold up the reeling: the key goes up from a timer, or before the next one.
+Tap(key) {
+    global tapped
+    if tapped != "" || !Active()
+        return
+    tapped := key = "Shift" ? "LShift" : "RButton"
+    Send "{" tapped " down}"
+    SetTimer TapUp, -45
+}
+TapUp() {
+    global tapped
+    if tapped != ""
+        Send "{" tapped " up}"
+    tapped := ""
 }
 MoveTo(x, y) {
     MouseMove Round(x), Round(y), 0
     MouseMove 1, 1, 0, "R"                       ; Roblox needs a real movement to hover
+}
+; One click on something in a minigame, then back to the middle of the screen with the button as before.
+ClickAt(x, y) {
+    was := held, MouseHold(false)
+    if !Active()
+        return
+    MoveTo(x, y), Sleep(15)
+    Click("Down"), Sleep(25), Click("Up")        ; always up again, also if the focus is lost in between
+    MoveTo(cw * 0.5, ch * 0.5), MouseHold(was)
 }
 PressKeys(keys) {
     if Active()
@@ -1074,17 +1361,28 @@ ArrowAndMarker(area, look, fish, arrow) {
 ; A fight is open when the marker and a control bar are both on the track. With the fish
 ; outside, the bar loses its colour: then its arrow counts.
 FishVisible() {
-    global skinSeen
+    global skinSeen, barDy
     static area := "", size := ""
     if HasMethod(rodPlay, "Open")
         return rodPlay.Open()
+    if useLines || !ownLook && HasProp(rodPlay, "LOOK") {
+        static turn := 0
+        list := Heights(), was := barDy          ; the height that worked last, then one of the others
+        for dy in [barDy, list[Mod(turn++, list.Length) + 1]] {
+            barDy := dy, more := Grab(BarZone()), more.Shot(), ReadTrack(more, "", &fish, &left, &right, &arrow)
+            if fish != "" && left != "" && right - left < 0.99
+                return true
+        }
+        barDy := was
+        return false
+    }
     zone := BarZone(), key := cw "x" ch " " zone[1] " " zone[2]
     if size != key
         area := Grab(zone), size := key
     area.Shot(), none := ""
-    if HasMethod(rodPlay, "Track") {             ; its marker is sure enough by itself
-        rodPlay.Track(area, &fish, &left, &right, &arrow)
-        return fish != "" && left != ""
+    if ownLook || HasMethod(rodPlay, "Track") {  ; its marker is sure enough by itself
+        ReadTrack(area, "", &fish, &left, &right, &arrow)
+        return fish != "" && left != "" && right - left < 0.99
     }
     for look in BAR_SKINS {
         if Marker(look)[1] = none                ; no marker in this colour, as just seen
@@ -1137,6 +1435,56 @@ Status(text) {
         x := wx + 10, y := wy + wh * 0.4
     }
     ToolTip "Fisch: " text "`nF1 start  F2 pause  F3 stop", x, y
+}
+
+; Saves the lower part of the game as a picture, so that the user can pick the colours of the bar
+; from it in peace. Works while the macro runs and while the user reels by hand.
+SavePicture() {
+    if !WinActive(WIN)
+        return Status("F6 works only with Roblox in front")
+    UpdateSize(), area := Grab(PICTURE), area.Shot()
+    if SaveBmp(area, A_ScriptDir "\FischBar.bmp") && panel
+        panel.NewPicture()
+    Status("Picture saved. Open Minigame > Bar colours")
+}
+global PICTURE := [0.06, 0.25, 0.94, 0.92]       ; what F6 saves; the window knows its heights too
+; Reads the saved picture with colours that are not saved yet. For the window.
+TestLook(m, file := A_ScriptDir "\FischBar.bmp") {
+    global cw, ch
+    if !look := PickedLook(m)
+        return ""
+    try pic := SavedPicture(A_ScriptDir "\FischBar.bmp")
+    catch
+        return ""
+    was := [cw, ch], cw := pic.w / (PICTURE[3] - PICTURE[1]), ch := pic.h / (PICTURE[4] - PICTURE[2])
+    if two := HasProp(rodPlay, "TRACKS")         ; Bellona's Waraxe: the left one
+        zone := rodPlay.TRACKS[1], zone := [zone[1], 0.8555 + (look.dy - 33) / 1080, zone[3], 0.8555 + (look.dy + 33) / 1080]
+    else
+        zone := LookZone(look)
+    pic.Crop(zone), ReadLook(pic, look, &fish, &left, &right, &arrow)
+    w := zone[3] - zone[1], Place(x) => x = "" ? "" : (zone[1] + x * w - PICTURE[1]) / (PICTURE[3] - PICTURE[1])
+    cw := was[1], ch := was[2]
+    return {left: Place(left), right: Place(right), fish: Place(fish), wide: left = "" ? 0 : right - left}
+}
+class SavedPicture {
+    __New(file) => (this.raw := FileRead(file, "RAW"), this.full := NumGet(this.raw, 18, "Int"), this.w := this.full, this.h := this.high := NumGet(this.raw, 22, "Int"), this.x := this.y := 0)
+    Crop(r) {                                    ; from now on only this part of the game
+        this.x := Round((r[1] - PICTURE[1]) * cw), this.y := Round((r[2] - PICTURE[2]) * ch)
+        this.w := Round((r[3] - r[1]) * cw), this.h := Min(Round((r[4] - r[2]) * ch), this.h - this.y)
+    }
+    Px(x, y) => NumGet(this.raw, 54 + ((this.high - 1 - y - this.y) * this.full + x + this.x) * 4, "UInt") & 0xFFFFFF
+}
+SaveBmp(area, file) {
+    size := area.w * area.h * 4, head := Buffer(54, 0)
+    NumPut("UShort", 0x4D42, "UInt", 54 + size, head), NumPut("UInt", 54, "UInt", 40, "Int", area.w, "Int", area.h, "UShort", 1, "UShort", 32, "UInt", 0, "UInt", size, head, 10)
+    try {
+        f := FileOpen(file, "w"), f.RawWrite(head)
+        loop area.h                              ; BMP files start with the bottom row
+            f.RawWrite(area.bits + (area.h - A_Index) * area.w * 4, area.w * 4)
+        f.Close()
+        return true
+    }
+    return false
 }
 
 ; Red boxes around the scan regions plus a colour readout (tooltip 2).

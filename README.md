@@ -13,11 +13,11 @@ Early version. All testing in the real game was on one PC, on 26 to 28 December 
 - **`Smart` shaking and the new `Instant` cast (now the defaults):** about 250 casts with Lemonade Serenade in 49 minutes, no resets. The longest run was 27 minutes with 143 fights. In about 90 casts the script had to shake, in the others the fish came by itself.
 - **Pinion's Aria:** checked frame by frame in recordings of 27 fights, all landed. They include a Megalodon as a perfect catch, with 13 notes in a row and the bar at times only 13% of the track wide.
 - **Perfect casting at different ping:** on a mock window with an evenly moving power bar, 28 to 30 of 30 casts were perfect at each fixed delay from 10 to 300 ms, and 29 of 30 at 500 ms. The real bar moves less evenly, so expect less in the game. Changing ping was not tested.
-- **The other special rods:** not used in the game yet. The table below shows what each rod was checked against.
+- **The other special rods (26 of 28):** not used in the game yet. The table below shows what each rod was checked against. Expect some of them to need changes.
 
 In simulation, a rod with 10% Resilience and 0 Control keeps the fish in the bar only about 75% of the time.
 
-Not tested: other hold times for `Instant` than 300 ms, other rod skins and other resolutions. The new window has passed its own tests, but has not been used during a real run yet.
+Not tested: other hold times for `Instant` than 300 ms, picking your own colours in the real game, other rod skins and other resolutions. The new window has passed its own tests, but has not been used during a real run yet.
 
 ## Setup
 
@@ -58,12 +58,49 @@ Some rods change the reeling minigame. Each has its own file in the `rods` folde
 | Dreambreaker | Notices when the controls are swapped, and swaps too | Simulation |
 | Requiem | Presses and lets go every 0.2 s for the bonus. Raise `PRESS` and `PAUSE` in its file if the line snaps | Simulation, one wiki picture |
 | MiguRod | Moves the bar away from the "!" marks before the slash. Does not play the Shift counterattack | Simulation, wiki picture and GIF |
+| Bellona's Waraxe | Reels both fish at once: left button for the left bar, right button for the right one | Drawn fights. Track position from a video frame |
+| Stellarwave Melody | Clicks the zodiac signs in the order in which they show up | Drawn fights |
+| Oppressor | Presses the action key when the corners around the ball close in. **The right moment is a guess** (`PRESS` in its file) | Colour samples, drawn fights. Bar and marker found in 4 of 4 video frames |
+| Record Breaker | Presses the action key when the notch is on the yellow part | Colour samples, drawn fights. Record found in 5 of 5 video frames, at both heights. Bar and marker found in 7 of 9 video frames |
+| Black Fairy | Presses the action key when the knife is over the star | Colour samples, drawn fights. Bar and marker found in 7 of 9 video frames |
+| Xorcist | Right-clicks every 4 seconds to spend static | Colour samples, drawn fights. Bar and marker found in 7 of 9 video frames |
+| Castbound | Follows the bar while it gets narrower | Wiki picture, colour samples, simulation. Bar and marker found in 3 of 3 video frames |
+| Lullaby | Presses only while a part of the ring is lit | Two wiki GIFs (2 of its 6 modes), simulation. Bar and marker found in 2 of 4 video frames |
+| Remembrance | Follows the white fish | Wiki pictures, colour samples, drawn fights. Bar and marker found in 3 of 4 video frames |
+| Chasm-Stalker | Follows the fish, also through whirlpools | Colour samples, drawn fights. Bar and marker found in 4 of 5 video frames |
+| Noiseform | Goes to the zone that the big sign shows. **The sign was only tested with drawn pictures** | Colour samples, drawn fights. Bar and marker found in 8 of 8 video frames |
+| Doomsekkar Rod | Keeps the bar on the fish, which sets off the bombs | Drawn fights. Bar and marker found in 6 of 6 video frames |
+| Tryhard Rod | Follows the fish with a very narrow bar. The rod needs a Control enchantment | Wiki GIF, colour samples. Bar and marker found in 2 of 2 video frames |
+| Nates Blade | Follows the bar while it gets wider | Wiki picture and GIF, simulation. Bar and marker found in 9 of 9 video frames |
+| Ruinous Oath | Follows the bar while it gets narrower and turns red | Two wiki GIFs, simulation. Bar and marker found in 2 of 2 video frames |
+| Halibut Harpoon | Keeps the fish and the "!" in the bar together, if they fit | Wiki picture, colour samples, simulation. Bar and marker found in 2 of 2 video frames |
+| Webweaver Rod | Keeps the bar on the fish | Colour samples, drawn fights. Bar and marker found in 11 of 12 video frames |
+| Fabulous Rod | Follows the bar while it changes its width | Wiki picture and GIF. Bar and marker found in 1 of 1 video frames |
+| D.R.E.D. | Keeps both fish on the bar if they fit, otherwise the nearer one | One video frame, colour samples, drawn pictures |
+| Verdant Oath | Keeps the fish in the green part, away from the wood | A screenshot from the game, bar and marker found in 7 of 7 video frames, simulation |
+| Astraeus Serenade | Keeps the bar on the fish. The stars hit by themselves | The colours of a screenshot, the wiki picture, two video frames |
+| Masterline Rod | Keeps the bar on the fish. The rays hit by themselves. A passive borrowed from another rod is not played | The colours of a screenshot, the wiki picture, four video frames |
 
-If a rod is not followed, use `F4` to read its colours and change `Skins` in its file, in the same order as `BAR_SKINS`. Rod skins with other colours need this too.
+Record Breaker and Black Fairy need the key for Special Action. It is Shift unless you changed it in Fisch; set it on the Minigame page.
 
-To add a rod: copy a file in `rods`, change the class, and add an `#Include` line under `RODS` in `FischMacro.ahk`. `tests\rods.ahk` plays simulated fights and shows if the file beats normal reeling. `tests\loop.ahk` checks casting, shaking and pausing without the game.
+### Skins and other colours
+
+Each rod has recommended colours for its normal look. If you use a skin, or the script does not follow the bar:
+
+1. On the Minigame page, set **Colours to look for** to `My own colours`.
+2. Reel one fish by yourself and press `F6` while you can see the bar and the fish marker. This saves a picture of the lower part of the game as `FischBar.bmp`.
+3. Press **Pick colours...**. Click the bar, then the thin fish marker. For some rods there is a third step for the thing in the minigame, such as the "!" of Halibut Harpoon.
+4. After each click the window says what to do next, and lines show where the script sees the bar and the marker. If they fit, press **Use these colours**.
+
+The third choice, `None: look for lines`, finds the edges of the bar and the marker instead of colours. Use it if you cannot pick colours. It needs the right **Control** value and is less exact: on single video frames of the special rods it found the bar in about one of three.
+
+Set it back to `Recommended` at any time. Your picks are kept for each profile. Tranquility Rod has no bar, so there is nothing to pick.
+
+To add a rod: copy a file in `rods`, change the class, add an `#Include` line under `RODS` in `FischMacro.ahk`, and a line to `Profiles.Rods` and `RodHelp` in `ui\SettingsUI.ahk`. `tests\rods.ahk` plays simulated fights and shows if the file beats normal reeling. `tests\loop.ahk` checks casting, shaking and pausing without the game.
 
 The rules of the rods come from [fischipedia.org](https://fischipedia.org/wiki/Fishing_Rods). The lane layout and the click speed for Requiem come from DeepFish by Yato. The keyboard-only shaking follows what FischMate does; no code was copied from either.
+
+The bar colours of 14 rods and the layout of Stellarwave Melody and Lullaby come from [FischMacro by NoOnesZ](https://github.com/NoOnesZ/FischMacro) (MIT licence). The place of Black Fairy's knife and the buttons for Bellona's Waraxe come from [FischFlow by Dimasbdev](https://github.com/Dimasbdev/Fisch-Flow-Macro). The idea to look for lines, the meaning of Noiseform's signs and some bar colours come from DeepFish by Yato. The code was written new.
 
 ## Hotkeys
 
@@ -74,6 +111,7 @@ The rules of the rods come from [fischipedia.org](https://fischipedia.org/wiki/F
 | `F3` | Stop and reload the script |
 | `Shift+F3` | Exit |
 | `F4` | Show the scan boxes and the colour under the cursor |
+| `F6` | Save a picture for picking your own colours |
 
 ## Casting modes
 
@@ -93,7 +131,7 @@ Most settings are in the window. Colours and scan boxes are at the top of `Fisch
 
 - **Perfect mode misses the green zone:** the delay is learned after each cast, so give it a few casts. To set it by hand, turn off the automatic delay on the Cast page and change the release lead (ms). Raise it if the script lets go too late.
 - **Power bar not found in Perfect mode:** the script lets go after about 1.6 seconds and carries on.
-- **Control bar not followed:** some rods use other colours. Press `F4`, hover over the bar and its arrow, and add a line to `BAR_SKINS`.
+- **Control bar not followed:** pick your own colours, see "Skins and other colours".
 - **Bar overshoots the fish:** lower the brake value by 0.1.
 - **Scan boxes:** press `F4` during a fight. The lower box should fit the reel track. If not, update `R_BAR`.
 - **Casts start too early after a catch:** the script shortens the wait after a catch until a cast fails once, then goes back a step. If it still happens, change the hold time on the Cast page.

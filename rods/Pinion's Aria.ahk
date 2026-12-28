@@ -115,7 +115,7 @@ class PinionsAria extends ReelController {
         }
         return red - blue > 30 ? -1 : green > 203 && blue > 240
     }
-    static IsNote(p) => (p & 255) > 0xEA && (p >> 16) > 0xA4 && (p >> 16) < 0xDC && (p >> 8 & 255) > 0xB2 && (p >> 8 & 255) < 0xD6
+    static IsNote(p) => ownGame.Length ? OneOf(p, ownGame) : (p & 255) > 0xEA && (p >> 16) > 0xA4 && (p >> 16) < 0xDC && (p >> 8 & 255) > 0xB2 && (p >> 8 & 255) < 0xD6
     ; Things with the colours and the width of a note, as [middle, lower end].
     Find(area) {
         found := [], parts := [], w := area.w, h := area.h, y := 4

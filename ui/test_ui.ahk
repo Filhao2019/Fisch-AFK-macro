@@ -53,23 +53,23 @@ Eq("no hotkeys", RegExMatch(code, "m)^\s*[^;`"\s]*::|\bHotkey\b\s*\(?`""), 0)
 ; --- Missing file and defaults ---
 Fresh()
 Eq("missing file is created", !!FileExist(INI), true)
-Eq("seven built-ins", Profiles.Names().Length, 7)
-Eq("all of them are saved", Profiles.Names(true).Length, 7)
+Eq("29 built-ins", Profiles.Names().Length, 29)
+Eq("all of them are saved", Profiles.Names(true).Length, 29)
 Eq("default profile", Profiles.Current(), LS)
-for row in [[LS, 0.2], [PA, 0.0], ["Tranquility Rod", 0.15], ["Dreambreaker", 0.23], ["Requiem", 0.1], ["MiguRod", 0.101], ["Other rod", 0.0]] {
+for row in [[LS, 0.2], [PA, 0.0], ["Tranquility Rod", 0.15], ["Dreambreaker", 0.23], ["Requiem", 0.1], ["MiguRod", 0.101], ["Castbound", 0.14], ["Remembrance", -0.1], ["Tryhard Rod", -0.37], ["Bellona's Waraxe", 0.2], ["Other rod", 0.0]] {
     m := Profiles.Get(row[1])
     Eq("Shaking of " row[1], m["Shaking"], "Smart"), Eq("Control of " row[1], m["Control"], row[2])
     Eq("Rod of " row[1], m["Rod"], row[1] = "Other rod" ? "" : row[1])
 }
 config := Map("Rod", LS, "Control", 0.2, "Shaking", "Smart", "SmartWait", 2000, "CastMode", "Instant", "InstantHold", 300, "CastHold", 1000, "ReleaseLead", 85, "AutoLead", 1
     , "ReelLag", 40, "BarAccel", 1.0, "Brake", 0.65, "CatchPause", 2000, "StallMs", 15000, "ShakeMax", 40000, "MaxResets", 5
-    , "RodSlot", "1", "NavKey", "\", "LogOn", 1, "AutoSave", 1)
+    , "RodSlot", "1", "ActionKey", "Shift", "Colours", "Recommended", "OwnTolerance", 14, "OwnBar", "", "OwnFish", "", "OwnGame", "", "OwnBarY", 0, "OwnFishY", -22, "NavKey", "\", "LogOn", 1, "AutoSave", 1)
 Same("all keys and types", Profiles.Get(), config)
 
 ; --- Saving ---
 mine := Map("Control", 0.35, "Shaking", "Shake", "SmartWait", 1500, "CastMode", "Timed", "InstantHold", 250, "CastHold", 750, "ReleaseLead", 120, "AutoLead", 0
     , "ReelLag", 55, "BarAccel", 1.25, "Brake", 0.55, "CatchPause", 1800, "StallMs", 20000, "ShakeMax", 60000, "MaxResets", 9
-    , "RodSlot", "3", "NavKey", "#", "LogOn", 0, "AutoSave", 0)
+    , "RodSlot", "3", "ActionKey", "Right click", "Colours", "Own", "OwnTolerance", 9, "OwnBar", "FF00AA,12AB9F", "OwnFish", "102030", "OwnGame", "00FF10", "OwnBarY", -33, "OwnFishY", 21, "NavKey", "#", "LogOn", 0, "AutoSave", 0)
 for key, v in mine {                             ; one at a time: nothing else may change
     want := Profiles.Get(PA), want[key] := v
     Profiles.Save(PA, Map(key, v)), Same("save and load " key, Profiles.Get(PA), want)
@@ -105,7 +105,7 @@ for name in ["", "  ", "aria + BAIT", LS, "a]b", "a`nb", "1234567890123456789012
 Eq("built-ins cannot be deleted", Profiles.Remove(PA), false)
 Eq("delete the current profile", Profiles.Remove(accents), true)
 Eq("then the default is chosen", Profiles.Current(), LS)
-Eq("two own profiles left", Profiles.Names().Length, 9)
+Eq("two own profiles left", Profiles.Names().Length, 31)
 Profiles.ResetToDefaults(PA), m := Profiles.Get(PA)
 Eq("reset Shaking", m["Shaking"], "Smart"), Eq("reset hold time", m["CastHold"], 1000), Eq("reset keeps the shared key", m["NavKey"], "a")
 Eq("unknown name", Profiles.Save("nope", Map()) || Profiles.Select("nope") || Profiles.Remove("nope"), 0)
@@ -166,7 +166,7 @@ for list in [ui.fields, ui.lists]
         used .= key " "
 for , b in ui.drawn
     used .= b.HasOwnProp("is") ? b.is " " : ""
-missing := ""
+missing := "", used .= "OwnBar OwnFish OwnGame OwnBarY OwnFishY "     ; the colour picker sets these, see below
 for key in Profiles.Spec
     missing .= InStr(used, key " ") ? "" : key " "
 Eq("every setting has a control", missing, "")
@@ -221,8 +221,8 @@ Type_(wait, "2800"), Press("Auto-save"), Eq("Auto-save on saves what is open", P
 ; --- Every setting: change it in the window, save it, read it back ---
 Profiles.Add("Mine", LS), ui.Load(), Choose("Mine")
 global other := Map("Rod", "Requiem", "Control", 0.35, "Shaking", "Shake", "SmartWait", 1500, "CastMode", "Timed", "InstantHold", 250, "CastHold", 750, "ReleaseLead", 120, "AutoLead", 0
-    , "ReelLag", 55, "BarAccel", 1.25, "Brake", 0.55, "CatchPause", 1800, "StallMs", 20000, "ShakeMax", 60000, "MaxResets", 9, "RodSlot", "3", "NavKey", "#", "LogOn", 0)
-needs := Map("InstantHold", ["CastMode", "Instant"], "CastHold", ["CastMode", "Timed"], "ReleaseLead", ["CastMode", "Perfect"], "AutoLead", ["CastMode", "Perfect"], "SmartWait", ["Shaking", "Smart"])
+    , "ReelLag", 55, "BarAccel", 1.25, "Brake", 0.55, "CatchPause", 1800, "StallMs", 20000, "ShakeMax", 60000, "MaxResets", 9, "RodSlot", "3", "ActionKey", "Right click", "Colours", "Own", "OwnTolerance", 9, "NavKey", "#", "LogOn", 0)
+needs := Map("InstantHold", ["CastMode", "Instant"], "CastHold", ["CastMode", "Timed"], "ReleaseLead", ["CastMode", "Perfect"], "AutoLead", ["CastMode", "Perfect"], "SmartWait", ["Shaking", "Smart"], "OwnTolerance", ["Colours", "Own"], "ActionKey", ["Rod", "Black Fairy"])
 ControlOf(key) {
     if ui.fields.Has(key)
         return ui.fields[key].edit
@@ -249,7 +249,7 @@ Use(key, v) {                                    ; through the control itself, a
         SendMessage(0xF5, 0, 0, c), Sleep(20)    ; a click on the tick box
     return seen
 }
-Eq("the list covers every setting", other.Count, Profiles.Spec.Count)     ; Rod instead of AutoSave
+Eq("the list covers every setting", other.Count, Profiles.Spec.Count - 5)     ; Rod instead of AutoSave, and without the picker
 for auto in [1, 0]
     for key, v in other {
         Profiles.ResetToDefaults("Mine"), Profiles.Save("Mine", Map("Rod", LS, "NavKey", "\", "LogOn", 1, "AutoSave", auto)), ui.Load()
@@ -271,6 +271,39 @@ for key in other
 Eq("all of them are locked while running", open ControlOf("AutoSave").Enabled, "0"), ui.Pick("Rod", PA), ui.Pick("LogOn", 1)
 Same("and nothing changes", Profiles.Get("Mine"), was), ui.SetRunning(false)
 
+; --- Own colours: a picture with a violet bar and a green marker, 22 pixels above the bar ---
+SettingsUI.Picture := A_Temp "\fisch_ui_test_" ProcessExist() ".bmp", ui.quiet := true
+ui.Turn("Minigame"), ui.Pick("Rod", "Halibut Harpoon"), ui.Pick("Colours", "Own")
+Eq("not picked yet", ui.pickHint.Text, "Not picked yet: uses Recommended."), ui.OpenPicker(), Eq("without a picture it explains F6", !ui.picker && InStr(ui.msg, "F6") > 0, 1)
+Paint2(file) {
+    w := 1690, h := 724, raw := Buffer(54 + w * h * 4, 0)
+    NumPut("UShort", 0x4D42, raw), NumPut("UInt", 54, "UInt", 40, "Int", w, "Int", h, "UShort", 1, "UShort", 32, raw, 10)
+    y := Round((0.8555 - 0.25) / 0.67 * h)
+    FillBox(raw, w, 500, y - 18, 300, 36, 0x8040E0), FillBox(raw, w, 640, y - 31, 9, 62, 0x20D040), FillBox(raw, w, 900, 40, 30, 30, 0x3050F0)
+    f := FileOpen(file, "w"), f.RawWrite(raw), f.Close()
+    return y
+}
+FillBox(raw, w, x, y, bw, bh, c) {
+    loop bh {
+        row := y + A_Index - 1
+        loop bw
+            NumPut("UInt", c, raw, 54 + ((723 - row) * w + x + A_Index - 1) * 4)
+    }
+}
+mid := Paint2(SettingsUI.Picture), ui.OpenPicker(), p := ui.picker
+Eq("the picker opens and starts with the bar", p.step " " p.keys.Length " " p.ready, "1 3 0"), Eq("it is not shown in the test", !!DllCall("IsWindowVisible", "Ptr", p.gui.Hwnd), 0)
+ui.PickStep(2), ui.PickAt(644, mid - 24), Eq("the marker before the bar: sent back to step 1", p.step " " p.fish.Length, "1 0")
+ui.PickAt(520, mid + 5), Eq("a click near the middle of the bar", p.bar[1] " " p.barY, "8040E0 0"), ui.PickAt(560, mid), Eq("the same colour twice", p.bar.Length, 1)
+ui.PickStep(2), ui.PickAt(560, mid), Eq("the bar is not the marker", p.fish.Length, 0), ui.PickAt(900, 45), Eq("neither is something far away", p.fish.Length, 0)
+ui.PickAt(644, mid - 24), Eq("the marker", p.fish[1] " " (p.fishY > -26 && p.fishY < -22) " " p.ready, "20D040 1 1")
+ui.PickStep(3), ui.PickAt(910, 50), Eq("the minigame", p.game[1], "3050F0"), ui.PickUndo(), Eq("undo", p.game.Length, 0), ui.PickAt(910, 50), ui.PickUse()
+Eq("the picker closes", ui.picker, ""), m := Profiles.Get("Mine"), Eq("the colours are saved", m["Colours"] " " m["OwnBar"] " " m["OwnFish"] " " m["OwnGame"], "Own 8040E0 20D040 3050F0")
+Eq("and shown", ui.pickHint.Text, "Picked: bar, marker and minigame."), ui.OpenPicker(), ui.SetRunning(true), Eq("a start closes the picker", ui.picker, ""), ui.OpenPicker(), Eq("and it stays closed while running", ui.picker, ""), ui.SetRunning(false)
+FileDelete SettingsUI.Picture
+for r in Profiles.Rods                           ; each file is there, and none of these colours is one the macro looks for
+    if r[2] != ""
+        Eq("file of " r[1], !!FileExist(SettingsUI.RodFiles r[1] ".ahk"), 1)
+
 ; --- Minigame, READ THIS, FAQ, About ---
 ui.Turn("Minigame"), bar := ui.fields["Control"].edit
 ui.Pick("Rod", "Tranquility Rod"), Eq("a rod without a bar hides the bar settings", Shown(bar) + Shown(ui.bar) + Shown(ui.fields["Brake"].edit), 0)
@@ -280,7 +313,7 @@ for r in Profiles.Rods
     Eq("help for " r[1], SettingsUI.RodHelp.Has(r[2] = "" ? "" : r[1]), 1)
 ui.Pick("Rod", ""), Eq("normal reeling can be chosen", Profiles.Get("Mine")["Rod"], ""), Eq("and is shown", ui.lists["Rod"].Text, "Other rod"), Eq("no file is needed for it", Shown(ui.noFileHint), 0)
 Type_(ui.fields["Control"], "0,2"), Eq("bar width", ui.barHint.Text, "50% of track")
-Type_(ui.fields["Control"], "0.9"), Eq("wrong Control", ui.fields["Control"].note.Text, "Use 0 to 0.7."), Type_(ui.fields["Control"], "0.7"), Eq("a bar as wide as the track", ui.barHint.Text, "100% of track")
+Type_(ui.fields["Control"], "0.9"), Eq("wrong Control", ui.fields["Control"].note.Text, "Use -0.5 to 0.7."), Type_(ui.fields["Control"], "0.7"), Eq("a bar as wide as the track", ui.barHint.Text, "100% of track")
 Choose(PA), Eq("a built-in rod cannot be changed", ui.lists["Rod"].Enabled, 0), Eq("and shows its own", ui.lists["Rod"].Text, PA)
 Choose("Mine"), ui.Question("Delete"), Press("Delete"), Eq("back to a built-in", Profiles.Current(), LS)
 for id in ["Read", "Faq", "About"] {
