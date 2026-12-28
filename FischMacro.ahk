@@ -485,8 +485,9 @@ Reel() {
         if fish = "" {
             ; Marker missing but the bar is where it should be: a flicker, keep the
             ; button as it is. Otherwise the minigame is over: release at once, or the
-            ; held button starts a stray cast.
-            if bar = "" || Abs(bar - ctl.x) > 0.1 || now - lastSeen > 0.08
+            ; held button starts a stray cast. ctl.x is empty until the marker was seen once:
+            ; after a catch the bar can stay a moment longer than the marker.
+            if bar = "" || ctl.x = "" || Abs(bar - ctl.x) > 0.1 || now - lastSeen > 0.08
                 MouseHold(false)
             if now - lastSeen > END_MS / 1000 {  ; caught or lost
                 Note("fight of " Round(lastSeen - start, 1) " s" ctl.Report())

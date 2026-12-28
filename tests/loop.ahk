@@ -7,6 +7,8 @@ src := StrReplace(FileRead(A_ScriptDir "\..\FischMacro.ahk"), "`r")
 Part(from, to) => SubStr(src, i := InStr(src, from), InStr(src, to, , i) - i)
 body := Part("`nMainLoop() {", "`nResetRod() {") Part("`nCast() {", "`n; Waits for the power bar (Instant)")
     . Part("`nShake(deadline) {", '`n; Returns "nothing" if marker')
+    . StrReplace(Part("`nReel() {", "`n; Reads one row"), "`nReel() {", "`nRealReel() {")
+    . Part("`nclass ReelController {", "`n}`n") "`n}`n"
 body := RegExReplace(body, 'm)^( +)Send ', "$1Sent ")
 body := StrReplace(body, "WinActive(WIN)", "focus")
 test := '
@@ -109,6 +111,30 @@ l := Run1("Disabled", [100, 100, "nobar", 100, 100])
 Check("Wait after a catch: one failed cast, repeated at once, then " catchPause " ms: " l, catchPause = 2000 && l = "cRcRccRcRc")
 again := true, l := Run1("Disabled", [100])
 Check("A fight that is still open teaches nothing about the wait: " l, l = "cRRc" && catchPause = 2000)
+; The real Reel() with a made-up track: the bar shows all the time, the marker only from "from" to "to" seconds.
+global BAR_SKINS := [1], skinSeen := 1, barWidth := "", CONTROL := 0, END_MS := 700, BAR_ACCEL := 1.0, REEL_LAG := 40, BRAKE := 0.65
+global rodPlay := ReelController, markFrom := 0, markTo := 0, reelStart := 0
+Clamp(v, lo, hi) => Max(lo, Min(hi, v))
+Clock() => A_TickCount / 1000
+Pause1() => Sleep(5)
+BarZone() => 0
+class Grab {
+    __New(zone) => 0
+    Shot() => this.t := Clock()
+}
+ReadTrack(area, skin, &fish, &left, &right, &arrow) {
+    t := Clock() - reelStart, left := 0.35, right := 0.65, arrow := ""
+    fish := t >= markFrom && t < markTo ? 0.5 + 0.02 * Sin(9 * t) : ""
+}
+class Stretchy extends ReelController {
+    Stretch := true
+}
+for kind in [ReelController, Stretchy]
+    for name, mark in Map("bar without a marker is no fight", [9, 9, "nothing"], "marker comes late", [0.3, 1.8, "ok"]) {
+        rodPlay := kind, markFrom := mark[1], markTo := mark[2], barWidth := "", running := focus := true, paused := false
+        reelStart := Clock(), l := RealReel()
+        Check("Reeling, " kind.Prototype.__Class ", " name ": " l, l = mark[3] && !down)
+    }
 FileAppend bad ? bad " WRONG``n" : "all ok``n", "*"
 ExitApp bad ? 1 : 0
 
