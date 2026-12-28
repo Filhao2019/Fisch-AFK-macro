@@ -156,8 +156,8 @@ Versus(name, rule, width, res, speeds, better) {
 if ONLY = "" || ONLY = "Lemonade Serenade" {     ; wait after a catch: too short on the third cast
     steps := ""
     for seen in [true, true, false, true] {
-        waited := true, barSeen := seen
-        steps .= LearnPause() " " catchPause " "
+        waited := true
+        steps .= LearnPause(seen) " " catchPause " "
     }
     Check("wait after a catch: " steps, steps = "1 1800 1 1600 0 1800 1 1800 ")
 }

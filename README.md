@@ -7,39 +7,39 @@ An AutoHotkey v2 script that runs the fishing loop in the Roblox game Fisch: cas
 
 ## Status
 
-Early version. All testing in the real game was on one PC, on 26 and 27 December 2026:
+Early version. All testing in the real game was on one PC, on 26 to 28 December 2026. The log counts fights, not catches.
 
-- **Longest run:** 36 minutes, 148 fights, no resets. That was with `CAST_MODE := "Perfect"` and an earlier build of this version. The log counts fights, not catches.
-- **Instant casting (now the default):** in a 23 minute run it had 59 fights and 24 resets, then stopped by itself. The likely cause is scenery mistaken for the power bar. The script now ignores shapes that stand still, but **that fix has only been tested on saved recordings, not in the game**.
+- **Longest run:** 3 hours 5 minutes with Pinion's Aria, 738 fights, 6 resets. It recovered from each reset by itself. In that run the script stood still once for almost 9 minutes. This was with an earlier build, which still looked for the power bar in `Instant`.
+- **`Smart` shaking and the new `Instant` cast (now the defaults):** about 250 casts with Lemonade Serenade in 49 minutes, no resets. The longest run was 27 minutes with 143 fights. In about 90 casts the script had to shake, in the others the fish came by itself.
+- **Pinion's Aria:** checked frame by frame in recordings of 27 fights, all landed. They include a Megalodon as a perfect catch, with 13 notes in a row and the bar at times only 13% of the track wide.
 - **Perfect casting at different ping:** on a mock window with an evenly moving power bar, 28 to 30 of 30 casts were perfect at each fixed delay from 10 to 300 ms, and 29 of 30 at 500 ms. The real bar moves less evenly, so expect less in the game. Changing ping was not tested.
+- **The other special rods:** not used in the game yet. The table below shows what each rod was checked against.
 
 In simulation, a rod with 10% Resilience and 0 Control keeps the fish in the bar only about 75% of the time.
 
-- **Pinion's Aria:** 27 fights in a row in the game at two fishing spots, all landed. They include a Megalodon as a perfect catch, with 13 notes in a row and the bar at times only 13% of the track wide. Other rod skins were not tested.
-- **The other special rods, the window and `Shake`:** not used in the game yet. The table below shows what each rod was checked against.
-
-Not tested: runs of an hour or more, white control bars in the game and other resolutions.
+Not tested: other hold times for `Instant` than 300 ms, other rod skins and other resolutions. The new window has passed its own tests, but has not been used during a real run yet.
 
 ## Setup
 
 1. Install [AutoHotkey v2](https://www.autohotkey.com/).
 2. Set Windows display scaling to 100%. Turn off HDR, Night Light and colour filters.
 3. Make Roblox full screen or maximized and set graphics to 1.
-4. Put the rod in slot 1, equip it and stand close to open water, facing it. The power bar beside your character must be visible. Keep grass and white scenery out of view where you can.
+4. Put the rod in slot 1, equip it and stand close to open water, facing it. For `Perfect` casts the power bar beside your character must be visible, so keep grass and white scenery out of view where you can.
 5. Turn off shift lock and zoom out of first person.
 6. Run `FischMacro.ahk`. Keep the `ui` and `rods` folders next to it.
-7. Choose your rod in the window, check **Shaking** (next section) and press `F1`.
+7. Choose your rod in the window and press `F1`. Shaking works by itself (next section).
 
 Optional: set **Control** to the value on your rod's card. The script also measures the bar width in each fight.
 
 ## Rod profiles
 
-Each rod has its own settings, which are saved in `FischProfiles.ini`. Choose a rod in the window to load them. You can add your own profiles.
+Each rod has its own settings, which are saved in `FischProfiles.ini`. Choose a rod in the window to load them. You can add your own profiles. With **Auto-save** on (the default) every change is saved at once. With it off, the script uses a change only after you press **Save**.
 
-**Shaking** has two values:
+**Shaking** has three values:
 
+- `Smart` (default): waits up to 2 seconds for the fish. Only if it does not come by itself, the script shakes as described under `Shake`. Works with any Lure Speed, also when a bait changes it.
 - `Disabled`: for a rod with 100% Lure Speed or more, bait and enchants included. No shake prompt shows up, so the script only waits for the fish.
-- `Shake`: for a rod below 100%. The script turns on UI navigation in Roblox and presses Enter until the fight starts. Type the key that turns UI navigation on in Roblox (`\` unless you changed it). It is the same for all rods.
+- `Shake`: for a rod below 100%. Right after the cast, the script turns on UI navigation in Roblox and presses Enter until the fight starts. Type the key that turns UI navigation on in Roblox (`\` unless you changed it). It is the same for all rods.
 
 The script no longer clicks on the prompts. In one run it clicked on scenery, which turned the camera, and the next five casts failed.
 
@@ -79,9 +79,9 @@ The rules of the rods come from [fischipedia.org](https://fischipedia.org/wiki/F
 
 Choose one in the window:
 
-- `"Instant"` (default): lets go as soon as the power bar shows up. Fast, but the casts are short and rarely perfect.
-- `"Perfect"`: waits for the green zone. It measures the delay between letting go and the game reacting, and remembers it in `FischMacro.ini`.
-- `"Timed"`: always holds for `CAST_HOLD` ms.
+- `Instant` (default): holds the button for a short fixed time (300 ms, can be changed for each rod) and lets go, without looking at the power bar. Fast, but the casts are short and rarely perfect.
+- `Perfect`: waits for the green zone. It measures the delay between letting go and the game reacting, and remembers it in `FischMacro.ini`.
+- `Timed`: the same as `Instant` with its own, longer time (1000 ms).
 
 ## When it gets stuck
 
@@ -89,14 +89,14 @@ Without a fight for a while, the script puts the rod away, takes it out again an
 
 ## Calibration
 
-Most settings are in the window, under Advanced. Colours and scan boxes are at the top of `FischMacro.ahk`: save the file and press `F3` to load a change.
+Most settings are in the window. Colours and scan boxes are at the top of `FischMacro.ahk`: save the file and press `F3` to load a change.
 
-- **Perfect mode misses the green zone:** the delay is learned after each cast, so give it a few casts. To set it by hand, turn off the automatic delay under Advanced and change the release lead (ms). Raise it if the script lets go too late.
-- **Power bar not found:** the script lets go after about 1.6 seconds and carries on.
+- **Perfect mode misses the green zone:** the delay is learned after each cast, so give it a few casts. To set it by hand, turn off the automatic delay on the Cast page and change the release lead (ms). Raise it if the script lets go too late.
+- **Power bar not found in Perfect mode:** the script lets go after about 1.6 seconds and carries on.
 - **Control bar not followed:** some rods use other colours. Press `F4`, hover over the bar and its arrow, and add a line to `BAR_SKINS`.
 - **Bar overshoots the fish:** lower the brake value by 0.1.
 - **Scan boxes:** press `F4` during a fight. The lower box should fit the reel track. If not, update `R_BAR`.
-- **Casts start too early after a catch:** the script shortens the wait after a catch until a cast fails once, then goes back a step.
-- **Slow bites:** raise the stall time (`Disabled`) or the shake time (`Shake`) if the script resets before a fish bites.
+- **Casts start too early after a catch:** the script shortens the wait after a catch until a cast fails once, then goes back a step. If it still happens, change the hold time on the Cast page.
+- **Slow bites:** raise the stall time (`Disabled`) or the shake time (`Smart` and `Shake`) if the script resets before a fish bites.
 
 The default colours and regions come from existing public Fisch macros and from measurements in the game.

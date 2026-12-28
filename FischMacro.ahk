@@ -17,12 +17,16 @@ DllCall("winmm\timeBeginPeriod", "UInt", 1)      ; makes Sleep 1 really ~1 ms
 ; --- Set in the window, for each rod. These are only the first values ---
 global ROD          := ""           ; name in the rods folder; "" = normal reeling
 global CONTROL      := 0.00         ; from the rod's card. Bar width = 30% + Control (then measured)
-global SHAKING      := "Disabled"   ; "Disabled": 100% Lure Speed or more, there is no shake prompt.
-                                    ; "Shake": below that, press Enter with UI navigation on
+global SHAKING      := "Smart"      ; "Disabled": 100% Lure Speed or more, there is no shake prompt.
+                                    ; "Shake": below that, press Enter with UI navigation on.
+                                    ; "Smart": the same, but only if the reel bar does not come by itself
+global SMART_WAIT   := 2000         ; ms "Smart" waits for the bar. Without a shake, 99.6% of 1221 logged
+                                    ; fights had it within 1 s of the bobber landing, all within 2 s
 global NAV_KEY      := "\"          ; Roblox key that turns UI navigation on and off
-global CAST_MODE    := "Instant"    ; "Instant" (let go as soon as the power bar shows up),
-                                    ; "Perfect" (wait for the green zone) or "Timed"
-global CAST_HOLD    := 1000         ; ms to hold in Timed mode, or if no power bar is found
+global CAST_MODE    := "Instant"    ; "Instant" (hold for INSTANT_HOLD), "Timed" (hold for CAST_HOLD),
+                                    ; both without looking, or "Perfect" (let go in the green zone)
+global INSTANT_HOLD := 300          ; ms to hold in Instant mode
+global CAST_HOLD    := 1000         ; ms to hold in Timed mode, or in Perfect if no power bar is found
 global RELEASE_LEAD := 85           ; ms from letting go to the game reacting; only the first guess
 global AUTO_LEAD    := true         ; measure that delay after every cast and remember it (any ping)
 global REEL_LAG     := 40           ; ms between a click and seeing the bar react
@@ -32,7 +36,7 @@ global BRAKE        := 0.65         ; share of that acceleration trusted for bra
 global CATCH_PAUSE  := 2000         ; wait for the catch animation, at most. The script tries shorter
                                     ; waits and goes back one step when a cast does not start
 global STALL_MS     := 15000        ; no progress in a phase for this long = reset
-global SHAKE_MAX    := 40000        ; ms from the bobber landing to the reel bar, with "Shake"
+global SHAKE_MAX    := 40000        ; ms from the bobber landing to the reel bar, with "Shake" or "Smart"
 global MAX_RESETS   := 5            ; resets in a row without a fight = stop with a message
 global ROD_SLOT     := "1"          ; hotbar key, used to re-equip after a stall
 global LOG_ON       := true         ; FischMacro.log: states, resets, learned delay
@@ -86,10 +90,11 @@ global rodPlay := ReelController, allSkins := BAR_SKINS
 
 global running := false, paused := false, held := false
 global looping := false, navOn := false           ; main loop active, UI navigation switched on
+global navWin := 0, shook := false               ; window it is on in, last "Smart" cast needed a shake
 global barWidth := "", fights := 0               ; bar width in the last fight, fights since the start
 global pauseSettled := false                     ; the wait after a catch is known
 global skinSeen := BAR_SKINS[1]                  ; look of the reel bar that was seen last
-global fails := 0, barSeen := false              ; resets in a row, power bar moved on the last cast
+global fails := 0, barSeen := false              ; resets in a row, power bar seen on the last "Perfect" cast
 global catchPause := CATCH_PAUSE, pauseOk := CATCH_PAUSE     ; wait to use next, shortest that worked
 global SAVE_FILE := A_ScriptDir "\FischMacro.ini"     ; keeps the learned delay for the next start
 global fillNow := C_FILL, capNow := C_CAP        ; the power bar's colours in the light of the moment
@@ -97,14 +102,15 @@ global delay := DelayLearner(RELEASE_LEAD / 1000), releaseLead := delay.value
 global waited := false                           ; the cast now running follows a catch
 global overlay := [], cw := 0, ch := 0, cx0 := 0, cy0 := 0
 global panel := ""                               ; the window
-OnExit((*) => (MouseHold(false), NavMode(false), panel ? panel.Flush() : 0, 0))
+OnExit((*) => (MouseHold(false), NavOff(), panel ? panel.Flush() : 0, 0))
 
 ; Not when another script (tests\rods.ahk) includes this file.
 if A_LineFile = A_ScriptFullPath {
     Profiles.Init(A_ScriptDir "\FischProfiles.ini")
     ApplySettings(Profiles.Get())
-    panel := SettingsUI({Start: (*) => StartMacro(), Pause: (*) => PauseMacro(), Stop: (*) => Reload()
-        , Overlay: (*) => ToggleOverlay(), OpenLog: (*) => OpenLog(), Exit: (*) => ExitApp()
+    NavRestore()
+    panel := SettingsUI({Start: (*) => StartMacro(), Pause: (*) => PauseMacro(), Stop: (*) => Quit(() => Reload())
+        , Overlay: (*) => ToggleOverlay(), OpenLog: (*) => OpenLog(), Exit: (*) => Quit(() => ExitApp())
         , Changed: (a*) => ApplySettings(a[a.Length])})
     panel.Show(WinActive(WIN) ? "NoActivate" : "")      ; after F3 the game keeps the focus
     Status("Ready")
@@ -115,6 +121,7 @@ ApplySettings(m) {
     global
     ROD := m["Rod"], CONTROL := m["Control"], SHAKING := m["Shaking"], NAV_KEY := m["NavKey"]
     CAST_MODE := m["CastMode"], CAST_HOLD := m["CastHold"], RELEASE_LEAD := m["ReleaseLead"]
+    SMART_WAIT := m["SmartWait"], INSTANT_HOLD := m["InstantHold"], shook := false
     AUTO_LEAD := m["AutoLead"], REEL_LAG := m["ReelLag"], BAR_ACCEL := m["BarAccel"], BRAKE := m["Brake"]
     CATCH_PAUSE := m["CatchPause"], STALL_MS := m["StallMs"], SHAKE_MAX := m["ShakeMax"]
     MAX_RESETS := m["MaxResets"], ROD_SLOT := m["RodSlot"], LOG_ON := m["LogOn"]
@@ -129,8 +136,8 @@ ApplySettings(m) {
 ; ===== HOTKEYS =========================================================
 F1::StartMacro()
 F2::PauseMacro()
-F3::Reload
-+F3::ExitApp
+F3::Quit(() => Reload())
++F3::Quit(() => ExitApp())
 F4::ToggleOverlay()
 
 StartMacro() {
@@ -140,7 +147,7 @@ StartMacro() {
         return
     }
     if panel && !panel.Ready() {
-        Status("A setting in the window is wrong")
+        Status("Not started: check the window")
         return
     }
     if ROD != "" && !RODS.Has(ROD)
@@ -170,6 +177,20 @@ PauseMacro() {
     Status(paused ? "Paused" : "Resuming")
     ShowState()
 }
+; F3, Shift+F3, Stop and closing the window. Stops at once; only then the window may ask what to
+; do with changes that are not saved, and next() comes after the answer.
+Quit(next) {
+    global running := false, paused := false
+    MouseHold(false)
+    if !panel
+        return next()
+    ShowState()
+    panel.Leave(next)
+    if panel.ask = "Leave" {
+        Status("Stopped. Save your changes?")
+        panel.Show()                             ; it may be behind the game
+    }
+}
 ; The game in front of the window, which would cover what the macro has to see. WinActivate alone
 ; does not do that if the game has the focus already.
 ToGame() {
@@ -191,6 +212,7 @@ MainLoop() {
     while running {
         if !Active() {
             MouseHold(false)
+            waited := false                      ; after a pause, a cast says nothing about the wait
             Status(paused ? "Paused" : "Waiting for Roblox focus")
             Sleep 100
             continue
@@ -199,11 +221,15 @@ MainLoop() {
         NavMode(false)                           ; still on if the focus was lost while shaking
         ; If a minigame is already open (after a resume), go straight to it.
         open := FishVisible(), result := open ? "ok" : Cast()
-        if result = "ok" && !open && !LearnPause()
+        if open
+            waited := false
+        else if result = "ok" && CAST_MODE = "Perfect" && !LearnPause(barSeen)
             result := Cast()
-        deadline := A_TickCount + (SHAKING = "Shake" ? SHAKE_MAX : STALL_MS)
+        deadline := A_TickCount + (SHAKING = "Disabled" ? STALL_MS : SHAKE_MAX)
         while result = "ok" {
             result := Shake(deadline)
+            if CAST_MODE != "Perfect" && result != "abort"  ; a fight: the cast was not too early
+                LearnPause(result = "ok")
             if result = "ok"
                 result := Reel()
             if result = "ok"
@@ -225,13 +251,14 @@ MainLoop() {
 }
 
 ; After a catch the game ignores the button for a moment. Shortens the wait step by step
-; while the power bar still shows up. Returns false if the cast came too early.
-LearnPause() {
+; while the next cast still works: "Perfect" sees the power bar, the others get a fight.
+; Returns false if the cast came too early.
+LearnPause(worked) {
     global catchPause, pauseOk, waited, pauseSettled
-    if !waited || pauseSettled || CAST_MODE = "Timed"
+    if !waited || pauseSettled
         return true
     waited := false
-    if barSeen {
+    if worked {
         pauseOk := catchPause
         catchPause := Max(600, catchPause - 200)
         return true
@@ -244,25 +271,34 @@ LearnPause() {
 }
 
 ; Back to a known state: button up, rod in hand, no line in the water. The rod key takes
-; the rod out or puts it away, so the last cast decides: a moving power bar means the rod
-; was in hand (away and out again clears the line), no bar means it was not (once).
+; the rod out or puts it away. "Perfect": a power bar means the rod was in hand (away and out
+; again clears the line), no bar that it was not (once). The others do not look: both in turn.
 ResetRod() {
     global fails, held, running
     held := true, MouseHold(false)               ; send "up" even if the script thinks it is up
+    NavMode(false)
+    if navOn                                     ; no focus: the rod key would only move the selection
+        return
     if ++fails > MAX_RESETS {
         running := false
         ShowState()
-        why := barSeen ? "The power bar was seen, but no fight. Check that the line lands in open water. " (SHAKING = "Shake"
-            ? "Check that the UI navigation key in the window is the one in Roblox. " : "If a SHAKE button shows up, set Shaking to Shake. ")
+        tip := (SHAKING = "Disabled" ? "If a SHAKE button shows up, set Shaking to Smart. "
+            : "Check that the UI navigation key in the window is the one in Roblox. ")
             . "Otherwise the reel bar may have other colours (see BAR_SKINS)."
-            : "No power bar was seen. Check for an open menu or a disconnect, and that the rod is in slot " ROD_SLOT "."
+        if CAST_MODE != "Perfect"
+            why := "No fight. Check that the rod is in slot " ROD_SLOT ", that no menu is open, that you are still "
+                . "connected, that the line lands in open water and that the hold time casts it. " tip
+        else if barSeen
+            why := "The power bar was seen, but no fight. Check that the line lands in open water. " tip
+        else
+            why := "No power bar was seen. Check for an open menu or a disconnect, and that the rod is in slot " ROD_SLOT "."
         Status("STOPPED after " MAX_RESETS " resets in a row")
         Note(why)
         Alert("Stopped after " MAX_RESETS " resets in a row without a fight.`n`n" why "`n`nF1 starts again.")
         return
     }
     Status("Stalled - reset " fails " of " MAX_RESETS)
-    twice := CAST_MODE != "Timed" ? barSeen : fails & 1     ; Timed mode does not look: try both
+    twice := CAST_MODE = "Perfect" ? barSeen : fails & 1
     PressKeys(ROD_SLOT)
     if twice && Nap(500)
         PressKeys(ROD_SLOT)
@@ -274,11 +310,14 @@ Cast() {
     MouseGetPos &mx, &my
     if Abs(mx - cw * 0.5) + Abs(my - ch * 0.5) > 6   ; with a locked mouse every move turns the camera
         MoveTo(cw * 0.5, ch * 0.5)
-    meter := PowerBar()
-    if CAST_MODE != "Timed"
-        meter.NoteScenery()
-    MouseHold(true)
-    done := CAST_MODE = "Timed" ? Nap(CAST_HOLD) : WaitPowerBar(meter)
+    if CAST_MODE = "Perfect" {
+        meter := PowerBar(), meter.NoteScenery()
+        MouseHold(true)
+        done := WaitPowerBar(meter)
+    } else {
+        MouseHold(true)
+        done := Nap(CAST_MODE = "Timed" ? CAST_HOLD : INSTANT_HOLD)
+    }
     MouseHold(false)
     end := A_TickCount + CAST_SETTLE
     while done && A_TickCount < end && !FishVisible()    ; the fish can bite before that
@@ -286,12 +325,12 @@ Cast() {
     return done ? "ok" : "abort"
 }
 
-; Waits for the power bar (Instant) or for the moment of a perfect cast. Without a visible power bar it
-; ends after CAST_HOLD, like a timed cast. Returns false on pause or lost focus.
+; Waits for the moment of a perfect cast. Without a visible power bar it ends after CAST_HOLD,
+; like a timed cast. Returns false on pause or lost focus.
 WaitPowerBar(meter) {
     global barSeen := false
     start := Clock(), giveUp := start + Max(CAST_HOLD / 1000, 1.6) + releaseLead
-    swing := SwingTimer(), lost := 0, first := ""
+    swing := SwingTimer(), lost := 0
     while Clock() - start < CAST_MAX / 1000 {
         if !Active()
             return false
@@ -306,26 +345,9 @@ WaitPowerBar(meter) {
                 Pause1()
                 continue
             }
-            swing := SwingTimer(), lost := 0, first := "", foundAt := Clock()
+            swing := SwingTimer(), lost := 0
         }
         fill := meter.Read()
-        if CAST_MODE = "Instant" {               ; the real bar moves, scenery does not
-            if fill != "" {
-                if first = "" || Abs(fill - prev) > 0.15
-                    first := fill, steps := 0
-                else if fill != prev
-                    steps++
-                prev := fill
-                if steps >= 2 && Abs(fill - first) > 0.04 {
-                    barSeen := true
-                    return true                  ; Cast() lets go of the button
-                }
-            }
-            if Clock() - foundAt > 0.3 {
-                meter.Ignore()
-                continue
-            }
-        }
         if fill = "" {
             if ++lost >= 6                       ; gone for good: look for it again
                 meter.found := false, giveUp := Max(giveUp, Clock() + 0.5)
@@ -386,11 +408,13 @@ MeasureLead(meter, swing) {
 
 ; Waits for the reel bar. With "Shake" it answers the prompts from the keyboard: UI navigation
 ; selects the button and Enter presses it. The mouse never moves, so scenery cannot be clicked
-; and the camera stays where it is, also with shift lock.
+; and the camera stays where it is, also with shift lock. "Smart" starts that only if the bar
+; does not come by itself; after a cast that needed it, it waits half as long.
 Shake(deadline) {
-    press := SHAKING = "Shake"
-    Status(press ? "Shaking" : "Waiting for the fish")
-    hits := 0, result := "", began := A_TickCount, told := false
+    global shook
+    Status(SHAKING = "Shake" ? "Shaking" : "Waiting for the fish")
+    hits := 0, result := "", began := A_TickCount, told := false, pressed := false
+    pressAt := SHAKING = "Shake" ? began : SHAKING = "Smart" ? began + (shook ? SMART_WAIT // 2 : SMART_WAIT) : 0
     while result = "" {
         if !Active()
             result := "abort"
@@ -406,24 +430,52 @@ Shake(deadline) {
             hits := 0
             if !told && A_TickCount - began > 5000
                 told := true, Note("still no fight. Reel track: " TrackLook())
-            if press
-                NavMode(true), PressKeys("{Enter}")
             next := A_TickCount + SHAKE_GAP
+            if pressAt && A_TickCount >= pressAt {
+                Status("Shaking")
+                pressed := true, NavMode(true), PressKeys("{Enter}")
+            } else if pressAt
+                next := Min(next, pressAt)
             while A_TickCount < next && Active() && !FishVisible()
                 Sleep 10
         }
     }
     NavMode(false)
+    if result = "ok" && SHAKING = "Smart"
+        shook := pressed
     return result
 }
 ; Turns UI navigation on or off. The key toggles, so the state is remembered: if Roblox lost the
 ; focus in between, it is switched off later, before the next cast.
 NavMode(on) {
-    global navOn
-    if on = navOn || !WinActive(WIN)
+    global navOn, navWin
+    Critical                                     ; F3 cannot exit between the key and the flag
+    if navOn && navWin != WinExist(WIN)          ; Roblox was closed or restarted: it is off again
+        navOn := false
+    if on != navOn && WinActive(WIN) {
+        navOn := on, navWin := WinExist(WIN)
+        Send "{" NAV_KEY "}"
+        if !on
+            try IniDelete SAVE_FILE, "State"
+    }
+    Critical "Off"
+}
+; Before exit or reload: navigation must not stay on in the game, and the window may have the
+; focus. If the game cannot be brought to the front, the next start does it.
+NavOff() {
+    if !navOn
         return
-    navOn := on
-    Send "{" NAV_KEY "}"
+    if !WinActive(WIN) {
+        ToGame()
+        WinWaitActive(WIN, , 0.5)
+    }
+    NavMode(false)
+    if navOn
+        try IniWrite navWin, SAVE_FILE, "State", "NavOn"
+}
+NavRestore() {
+    global navOn, navWin
+    try navWin := Integer(IniRead(SAVE_FILE, "State", "NavOn")), navOn := true
 }
 
 ; Returns "nothing" if marker and bar were gone at once: that was not a fight.
