@@ -14,6 +14,29 @@ CoordMode "ToolTip", "Screen"
 DllCall("winmm\timeBeginPeriod", "UInt", 1)      ; makes Sleep 1 really ~1 ms
 
 ; ===== CONFIG ==========================================================
+; --- Set in the window, for each rod. These are only the first values ---
+global ROD          := ""           ; name in the rods folder; "" = normal reeling
+global CONTROL      := 0.00         ; from the rod's card. Bar width = 30% + Control (then measured)
+global SHAKING      := "Disabled"   ; "Disabled": 100% Lure Speed or more, there is no shake prompt.
+                                    ; "Shake": below that, press Enter with UI navigation on
+global NAV_KEY      := "\"          ; Roblox key that turns UI navigation on and off
+global CAST_MODE    := "Instant"    ; "Instant" (let go as soon as the power bar shows up),
+                                    ; "Perfect" (wait for the green zone) or "Timed"
+global CAST_HOLD    := 1000         ; ms to hold in Timed mode, or if no power bar is found
+global RELEASE_LEAD := 85           ; ms from letting go to the game reacting; only the first guess
+global AUTO_LEAD    := true         ; measure that delay after every cast and remember it (any ping)
+global REEL_LAG     := 40           ; ms between a click and seeing the bar react
+global BAR_ACCEL    := 1.0          ; first guess, track widths / s^2; measured while reeling
+global BRAKE        := 0.65         ; share of that acceleration trusted for braking;
+                                    ; lower it if the bar overshoots the fish
+global CATCH_PAUSE  := 2000         ; wait for the catch animation, at most. The script tries shorter
+                                    ; waits and goes back one step when a cast does not start
+global STALL_MS     := 15000        ; no progress in a phase for this long = reset
+global SHAKE_MAX    := 40000        ; ms from the bobber landing to the reel bar, with "Shake"
+global MAX_RESETS   := 5            ; resets in a row without a fight = stop with a message
+global ROD_SLOT     := "1"          ; hotbar key, used to re-equip after a stall
+global LOG_ON       := true         ; FischMacro.log: states, resets, learned delay
+
 ; --- Screen ---
 global WIN         := "ahk_exe RobloxPlayerBeta.exe"
 global AUTO_SIZE   := true          ; true = read the real client size (recommended)
@@ -21,55 +44,19 @@ global SCREEN_W    := 1920          ; used only when AUTO_SIZE is false
 global SCREEN_H    := 1080
 global DPI_SCALE   := 1.00          ; Windows display scaling; 1.00 = 100%
 
-; --- Rod ---
-global ROD         := "Lemonade Serenade"   ; plays this rod's own minigame. Needs the file with that
-                                    ; name in the rods folder; "" = normal reeling
-; From the rod's info card, bait and enchants included:
-global CONTROL     := 0.00          ; e.g. 0.15. Bar width = 30% + Control (then measured)
-
-; --- Casting ---
-global CAST_MODE    := "Instant"    ; "Instant" (let go as soon as the power bar shows up),
-                                    ; "Perfect" (wait for the green zone) or "Timed"
-global CAST_HOLD    := 1000         ; ms to hold in Timed mode, or if no power bar is found
-global RELEASE_LEAD := 85           ; ms from letting go to the game reacting; only the first guess
-global AUTO_LEAD    := true         ; measure that delay after every cast and remember it (any ping)
-global WATCH_SWINGS := 1            ; full swings to watch before releasing
+; --- Timing ---
+global WATCH_SWINGS := 1            ; full swings of the power bar to watch before releasing
 global CAST_MAX     := 10000        ; ms; release whatever happens after this long
 global CAST_SETTLE  := 1200         ; ms for the bobber to land
-
-; --- Shaking ---
-global SHAKE_MODE  := "Click"       ; "Click" (PixelSearch) or "Nav" (UI navigation)
-global SHAKE_CLICKS := 15           ; clicks per cast at most; after that it only waits for the fish
-global SHAKE_GAP   := 120           ; ms between clicks / key presses
-global NAV_TOGGLE  := "\"           ; Roblox UI navigation key
-global NAV_MOVE    := "{Down}"      ; pressed before Enter to select the button
-
-; --- Reeling controller ---
-global REEL_LAG    := 40            ; ms between a click and seeing the bar react
-global BAR_ACCEL   := 1.0           ; first guess, track widths / s^2; measured while reeling
-global BRAKE       := 0.65          ; share of that acceleration trusted for braking;
-                                    ; lower it if the bar overshoots the fish
-
-; --- Timing ---
-global STALL_MS    := 15000         ; no progress in a phase for this long = reset
-global SHAKE_MAX   := 40000         ; ms from the bobber landing to the reel bar, at most
-global MAX_RESETS  := 5             ; resets in a row without a fight = stop with a message
-global END_MS      := 700           ; fish marker gone this long = minigame over
-global CATCH_PAUSE := 2000          ; wait for the catch animation, at most. The script tries shorter
-                                    ; waits and goes back one step when a cast does not start
-global ROD_SLOT    := "1"           ; hotbar key, used to re-equip after a stall
-
-; --- Log file (FischMacro.log next to the script: states, resets, learned delay) ---
-global LOG_ON      := true
-global LOG_MAX_KB  := 512           ; then it becomes FischMacro.old.log and a new one starts
+global SHAKE_GAP    := 125          ; ms between presses of Enter
+global END_MS       := 700          ; fish marker gone this long = minigame over
+global LOG_MAX_KB   := 512          ; then it becomes FischMacro.old.log and a new one starts
 
 ; --- Scan regions as fractions of the client area: left, top, right, bottom ---
-global R_SHAKE     := [0.215, 0.071, 0.785, 0.746]
 global R_BAR       := [0.3016, 0.8424, 0.6985, 0.8686]
 global R_POWER     := [0.25, 0.13, 0.75, 0.90]       ; where the power bar can appear
 
 ; --- Colours (RGB) and tolerance 0-255. Some rods use other bar colours ---
-global C_SHAKE := 0xFFFFFF, T_SHAKE := 1
 global C_FISH  := 0x434B5B, T_FISH  := 4     ; fish marker
 ; Control bar looks: bar colour, tolerance, colour of the arrow on it, tolerance. The one on
 ; screen is picked at the start of each fight. Add a line for a rod with another colour;
@@ -94,60 +81,113 @@ global RODS := Map()
 #Include "*i %A_LineFile%\..\rods\Dreambreaker.ahk"
 #Include "*i %A_LineFile%\..\rods\Requiem.ahk"
 #Include "*i %A_LineFile%\..\rods\MiguRod.ahk"
-global rodPlay := RODS.Has(ROD) ? RODS[ROD] : ReelController
-BAR_SKINS.InsertAt(1, rodPlay.Skins*)
+#Include ui\SettingsUI.ahk
+global rodPlay := ReelController, allSkins := BAR_SKINS
 
 global running := false, paused := false, held := false
-global before := "", mouseLocked := false        ; screen before the cast; shift lock or first person
+global looping := false, navOn := false           ; main loop active, UI navigation switched on
+global barWidth := "", fights := 0               ; bar width in the last fight, fights since the start
+global pauseSettled := false                     ; the wait after a catch is known
 global skinSeen := BAR_SKINS[1]                  ; look of the reel bar that was seen last
 global fails := 0, barSeen := false              ; resets in a row, power bar moved on the last cast
 global catchPause := CATCH_PAUSE, pauseOk := CATCH_PAUSE     ; wait to use next, shortest that worked
 global SAVE_FILE := A_ScriptDir "\FischMacro.ini"     ; keeps the learned delay for the next start
 global fillNow := C_FILL, capNow := C_CAP        ; the power bar's colours in the light of the moment
 global delay := DelayLearner(RELEASE_LEAD / 1000), releaseLead := delay.value
-if AUTO_LEAD
-    try releaseLead := delay.value := Clamp(Number(IniRead(SAVE_FILE, "Learned", "DelayMs")), 5, 1000) / 1000
 global waited := false                           ; the cast now running follows a catch
 global overlay := [], cw := 0, ch := 0, cx0 := 0, cy0 := 0
-OnExit((*) => (MouseHold(false), 0))
-Status("Ready - F1 to start. Rod: " (RODS.Has(ROD) ? ROD rodPlay.Credit : "normal reeling"))
+global panel := ""                               ; the window
+OnExit((*) => (MouseHold(false), NavMode(false), panel ? panel.Flush() : 0, 0))
+
+; Not when another script (tests\rods.ahk) includes this file.
+if A_LineFile = A_ScriptFullPath {
+    Profiles.Init(A_ScriptDir "\FischProfiles.ini")
+    ApplySettings(Profiles.Get())
+    panel := SettingsUI({Start: (*) => StartMacro(), Pause: (*) => PauseMacro(), Stop: (*) => Reload()
+        , Overlay: (*) => ToggleOverlay(), OpenLog: (*) => OpenLog(), Exit: (*) => ExitApp()
+        , Changed: (a*) => ApplySettings(a[a.Length])})
+    panel.Show(WinActive(WIN) ? "NoActivate" : "")      ; after F3 the game keeps the focus
+    Status("Ready")
+}
+
+; Takes over the settings of a rod, from the window.
+ApplySettings(m) {
+    global
+    ROD := m["Rod"], CONTROL := m["Control"], SHAKING := m["Shaking"], NAV_KEY := m["NavKey"]
+    CAST_MODE := m["CastMode"], CAST_HOLD := m["CastHold"], RELEASE_LEAD := m["ReleaseLead"]
+    AUTO_LEAD := m["AutoLead"], REEL_LAG := m["ReelLag"], BAR_ACCEL := m["BarAccel"], BRAKE := m["Brake"]
+    CATCH_PAUSE := m["CatchPause"], STALL_MS := m["StallMs"], SHAKE_MAX := m["ShakeMax"]
+    MAX_RESETS := m["MaxResets"], ROD_SLOT := m["RodSlot"], LOG_ON := m["LogOn"]
+    rodPlay := RODS.Has(ROD) ? RODS[ROD] : ReelController
+    BAR_SKINS := allSkins.Clone(), BAR_SKINS.InsertAt(1, rodPlay.Skins*), skinSeen := BAR_SKINS[1]
+    barWidth := "", catchPause := pauseOk := CATCH_PAUSE, pauseSettled := false, waited := false
+    delay := DelayLearner(RELEASE_LEAD / 1000), releaseLead := delay.value
+    if AUTO_LEAD
+        try releaseLead := delay.value := Clamp(Number(IniRead(SAVE_FILE, "Learned", "DelayMs")), 5, 1000) / 1000
+}
 
 ; ===== HOTKEYS =========================================================
-F1:: {
-    global running, paused, fails, mouseLocked
+F1::StartMacro()
+F2::PauseMacro()
+F3::Reload
++F3::ExitApp
+F4::ToggleOverlay()
+
+StartMacro() {
+    global running, paused, fails
     if !WinExist(WIN) {
         MsgBox "Roblox is not running."
         return
     }
+    if panel && !panel.Ready() {
+        Status("A setting in the window is wrong")
+        return
+    }
     if ROD != "" && !RODS.Has(ROD)
         MsgBox "There is no rods\" ROD ".ahk next to the script, so the rod's own minigame is not "
-            . "played. Download that file, or set ROD to `"`" for normal reeling."
+            . "played. Download that file, or choose `"Other rod`" for normal reeling."
     if Abs(A_ScreenDPI / 96 - DPI_SCALE) > 0.01
         MsgBox "Windows scaling is " Round(A_ScreenDPI / 0.96) "%, config says "
             . Round(DPI_SCALE * 100) "%. Set both to the same value."
-    WinActivate WIN
+    ToGame()
     paused := false
     if !running {
-        running := true, fails := 0, mouseLocked := false
-        SetTimer MainLoop, -50
+        running := true, fails := 0
+        Note("start: " (ROD = "" ? "normal reeling" : ROD) ", shaking " SHAKING ", cast " CAST_MODE)
+        if !looping                              ; else the old loop is still on its way out
+            SetTimer MainLoop, -50
     }
+    ShowState()
 }
-F2:: {
+PauseMacro() {
     global paused
     if !running
         return
     paused := !paused
     MouseHold(false)
+    if !paused
+        ToGame()
     Status(paused ? "Paused" : "Resuming")
+    ShowState()
 }
-F3::Reload
-+F3::ExitApp
-F4::ToggleOverlay()
+; The game in front of the window, which would cover what the macro has to see. WinActivate alone
+; does not do that if the game has the focus already.
+ToGame() {
+    try WinActivate(WIN), WinMoveTop(WIN)
+}
+ShowState() => panel ? panel.SetRunning(running, paused) : 0
+OpenLog() {
+    file := A_ScriptDir "\FischMacro.log"
+    if FileExist(file)
+        Run 'notepad.exe "' file '"'
+    else
+        MsgBox "There is no log yet."
+}
 
 ; ===== STATE MACHINE ===================================================
 ; Phases return "ok", "timeout" (stalled) or "abort" (paused / lost focus).
 MainLoop() {
-    global fails, waited
+    global fails, waited, fights, looping := true
     while running {
         if !Active() {
             MouseHold(false)
@@ -156,11 +196,12 @@ MainLoop() {
             continue
         }
         UpdateSize()
+        NavMode(false)                           ; still on if the focus was lost while shaking
         ; If a minigame is already open (after a resume), go straight to it.
-        result := FishVisible() ? "ok" : Cast()
-        if result = "ok" && !LearnPause()
+        open := FishVisible(), result := open ? "ok" : Cast()
+        if result = "ok" && !open && !LearnPause()
             result := Cast()
-        deadline := A_TickCount + SHAKE_MAX
+        deadline := A_TickCount + (SHAKING = "Shake" ? SHAKE_MAX : STALL_MS)
         while result = "ok" {
             result := Shake(deadline)
             if result = "ok"
@@ -173,19 +214,21 @@ MainLoop() {
         MouseHold(false)
         if result = "ok" {
             fails := 0
-            Status("Resetting")
+            if panel
+                panel.SetFights(++fights)
+            Status("Waiting for the catch")
             waited := true, Nap(catchPause)
         } else if result = "timeout"
             ResetRod()
     }
+    looping := false
 }
 
 ; After a catch the game ignores the button for a moment. Shortens the wait step by step
 ; while the power bar still shows up. Returns false if the cast came too early.
 LearnPause() {
-    global catchPause, pauseOk, waited
-    static settled := false
-    if !waited || settled || CAST_MODE = "Timed"
+    global catchPause, pauseOk, waited, pauseSettled
+    if !waited || pauseSettled || CAST_MODE = "Timed"
         return true
     waited := false
     if barSeen {
@@ -195,7 +238,7 @@ LearnPause() {
     }
     if catchPause = pauseOk                      ; this wait has worked before: another reason
         return true
-    settled := true, catchPause := pauseOk
+    pauseSettled := true, catchPause := pauseOk
     Note("wait after a catch: " catchPause " ms")
     return false
 }
@@ -208,7 +251,10 @@ ResetRod() {
     held := true, MouseHold(false)               ; send "up" even if the script thinks it is up
     if ++fails > MAX_RESETS {
         running := false
-        why := barSeen ? "The power bar was seen, but no fight. Check that the line lands in open water. Otherwise the reel bar may have other colours (see BAR_SKINS)."
+        ShowState()
+        why := barSeen ? "The power bar was seen, but no fight. Check that the line lands in open water. " (SHAKING = "Shake"
+            ? "Check that the UI navigation key in the window is the one in Roblox. " : "If a SHAKE button shows up, set Shaking to Shake. ")
+            . "Otherwise the reel bar may have other colours (see BAR_SKINS)."
             : "No power bar was seen. Check for an open menu or a disconnect, and that the rod is in slot " ROD_SLOT "."
         Status("STOPPED after " MAX_RESETS " resets in a row")
         Note(why)
@@ -224,12 +270,10 @@ ResetRod() {
 }
 
 Cast() {
-    global before
     Status("Casting")
     MouseGetPos &mx, &my
     if Abs(mx - cw * 0.5) + Abs(my - ch * 0.5) > 6   ; with a locked mouse every move turns the camera
         MoveTo(cw * 0.5, ch * 0.5)
-    before := Grab(R_SHAKE), before.Shot()       ; what is white now is scenery, not a prompt
     meter := PowerBar()
     if CAST_MODE != "Timed"
         meter.NoteScenery()
@@ -340,16 +384,13 @@ MeasureLead(meter, swing) {
     }
 }
 
-; Clicks the prompts until the reel bar shows up. That is checked first and between all
-; clicks. White things in the scenery get clicked too, so the time is limited twice: no
-; prompt in a new place for STALL_MS, or no fight before the deadline.
+; Waits for the reel bar. With "Shake" it answers the prompts from the keyboard: UI navigation
+; selects the button and Enter presses it. The mouse never moves, so scenery cannot be clicked
+; and the camera stays where it is, also with shift lock.
 Shake(deadline) {
-    Status("Shaking")
-    progress := A_TickCount, hits := 0, result := "", spots := [], fromBottom := false
-    clicks := 0, began := A_TickCount, told := false
-    nav := (SHAKE_MODE = "Nav")
-    if nav
-        PressKeys(NAV_TOGGLE)
+    press := SHAKING = "Shake"
+    Status(press ? "Shaking" : "Waiting for the fish")
+    hits := 0, result := "", began := A_TickCount, told := false
     while result = "" {
         if !Active()
             result := "abort"
@@ -358,93 +399,31 @@ Shake(deadline) {
                 result := "ok"
             else
                 Sleep 15
-        } else if A_TickCount > deadline || A_TickCount - progress > STALL_MS {
-            Note("no fight after " spots.Length " places clicked. Reel track: " TrackLook())
+        } else if A_TickCount > deadline {
+            Note("no fight. Reel track: " TrackLook())
             result := "timeout"
         } else {
             hits := 0
             if !told && A_TickCount - began > 5000
-                told := true, Note("still no fight, " clicks " clicks. Reel track: " TrackLook())
-            if nav
-                PressKeys(NAV_MOVE "{Enter}")
-            else if !mouseLocked && clicks < SHAKE_CLICKS && FindPrompt(spots, fromBottom, &x, &y)
-                && IsPrompt(spots, x, y) {
-                clicks++, ClickAt(x, y)
-                if NewSpot(spots, x, y)
-                    progress := A_TickCount
-                fromBottom := !fromBottom        ; so nothing at one end can hide the prompt
-            }
+                told := true, Note("still no fight. Reel track: " TrackLook())
+            if press
+                NavMode(true), PressKeys("{Enter}")
             next := A_TickCount + SHAKE_GAP
             while A_TickCount < next && Active() && !FishVisible()
                 Sleep 10
         }
     }
-    if nav && WinActive(WIN)
-        Send NAV_TOGGLE                          ; leave UI navigation, even if paused
+    NavMode(false)
     return result
 }
-; A prompt was not there before the cast and stands still. Anything else that is white is
-; scenery and is left alone for the rest of this cast.
-IsPrompt(spots, x, y) {
-    old := White(before, x - before.x, y - before.y, 8)
-    if !old {
-        Sleep 60
-        now := Grab([(x - 4) / cw, (y - 4) / ch, (x + 5) / cw, (y + 5) / ch]), now.Shot()
-        if White(now, x - now.x, y - now.y, 1)
-            return true
-    }
-    spots.Push([x, y, old ? 1000 : 1, A_TickCount])
-    return false
-}
-White(area, x, y, reach) {
-    loop 2 * reach + 1 {
-        py := y - reach - 1 + A_Index
-        loop 2 * reach + 1 {
-            px := x - reach - 1 + A_Index
-            if px >= 0 && py >= 0 && px < area.w && py < area.h && Near(area.Px(px, py), C_SHAKE, T_SHAKE)
-                return true
-        }
-    }
-    return false
-}
-; Remembers a clicked place: [x, y, clicks, time]. Returns true if it is a new one.
-NewSpot(spots, x, y) {
-    for s in spots
-        if Abs(x - s[1]) <= 24 && Abs(y - s[2]) <= 24 {
-            s[3]++, s[4] := A_TickCount
-            return false
-        }
-    spots.Push([x, y, 1, A_TickCount])
-    if spots.Length > 40
-        spots.RemoveAt(1)
-    return true
-}
-; Finds something white, but not where a click has just been: a prompt needs a moment to
-; react, and a place that did not react to 3 clicks is scenery, left alone for a while.
-FindPrompt(spots, fromBottom, &x, &y) {
-    skip := [], calls := 0
-    for s in spots
-        if A_TickCount - s[4] < (s[3] < 3 ? 300 : 1500 * s[3])
-            skip.Push(s)
-    return Look(Round(R_SHAKE[1] * cw), Round(R_SHAKE[2] * ch), Round(R_SHAKE[3] * cw), Round(R_SHAKE[4] * ch), &x, &y)
-
-    Look(x1, y1, x2, y2, &x, &y) {
-        if x1 > x2 || y1 > y2 || ++calls > 40
-            return false
-        try found := PixelSearch(&x, &y, x1, fromBottom ? y2 : y1, x2, fromBottom ? y1 : y2, C_SHAKE, T_SHAKE)
-        catch
-            return false
-        if !found
-            return false
-        for s in skip
-            if Abs(x - s[1]) <= 24 && Abs(y - s[2]) <= 24 {
-                ; Go on beside that place, then past it.
-                a := fromBottom ? Max(y1, s[2] - 24) : y, b := fromBottom ? y : Min(y2, s[2] + 24)
-                return Look(x1, a, s[1] - 25, b, &x, &y) || Look(s[1] + 25, a, x2, b, &x, &y)
-                    || (fromBottom ? Look(x1, y1, x2, a - 1, &x, &y) : Look(x1, b + 1, x2, y2, &x, &y))
-            }
-        return true
-    }
+; Turns UI navigation on or off. The key toggles, so the state is remembered: if Roblox lost the
+; focus in between, it is switched off later, before the next cast.
+NavMode(on) {
+    global navOn
+    if on = navOn || !WinActive(WIN)
+        return
+    navOn := on
+    Send "{" NAV_KEY "}"
 }
 
 ; Returns "nothing" if marker and bar were gone at once: that was not a fight.
@@ -452,9 +431,9 @@ Reel() {
     Status("Reeling")
     if HasMethod(rodPlay, "Play")                ; not a bar at all
         return rodPlay.Play()
-    static lastWidth := Clamp(0.30 + CONTROL, 0.05, 1.0)     ; as a share of the track
-    width := lastWidth
-    ctl := rodPlay(width), area := Grab(R_BAR), odd := 0
+    global barWidth
+    width := barWidth != "" ? barWidth : Clamp(0.30 + CONTROL, 0.05, 1.0)     ; as a share of the track
+    ctl := rodPlay(width), area := Grab(BarZone()), odd := 0
     start := Clock(), last := start, lastSeen := start, progress := start
     markFish := -1, markBar := -1, lastWhite := 0, same := 0, lastFish := "", lastBar := start
     locked := true, lockedAt := "", skin := skinSeen, picked := false
@@ -469,7 +448,7 @@ Reel() {
             wide := false
             for look in BAR_SKINS {              ; which bar is this rod using?
                 ReadTrack(area, look, &fish, &left, &right, &arrow)
-                if left != "" && right - left > 0.08 {
+                if left != "" && right - left > ctl.Smallest {
                     if look != skin
                         skin := look, same := 0
                     wide := true
@@ -483,13 +462,13 @@ Reel() {
         ; Bar position. A white strip much narrower than the bar is something else (an
         ; outline or an effect). Off the fish the bar is not white: use its arrow.
         bar := "", white := left = "" ? 0 : right - left
-        if !picked && fish != "" && white > 0.08 { ; nothing moves yet: measure the width
+        if !picked && fish != "" && white > ctl.Smallest { ; nothing moves yet: measure the width
             same := Abs(white - lastWhite) < 0.008 ? same + 1 : 0, lastWhite := white
             if same = 4
-                width := lastWidth := white, ctl.SetWidth(white), picked := true
+                width := barWidth := white, ctl.SetWidth(white), picked := true
         }
         if picked && ctl.Stretch {               ; this rod's bar changes its width: follow it,
-            if white > 0.08 && (Abs(white - width) < 0.2 * width || ++odd > 5)   ; but not one odd frame
+            if white > ctl.Smallest && (Abs(white - width) < 0.2 * width || ++odd > 5)   ; but not one odd frame
                 bar := (left + right) / 2, width := white, ctl.SetWidth(white), odd := 0
         } else if white > width * 0.6
             bar := (left + right) / 2
@@ -510,7 +489,7 @@ Reel() {
             if bar = "" || Abs(bar - ctl.x) > 0.1 || now - lastSeen > 0.08
                 MouseHold(false)
             if now - lastSeen > END_MS / 1000 {  ; caught or lost
-                Note("fight of " Round(lastSeen - start, 1) " s")
+                Note("fight of " Round(lastSeen - start, 1) " s" ctl.Report())
                 return lastSeen - start < 1 ? "nothing" : "ok"
             }
             Pause1()
@@ -538,7 +517,7 @@ Reel() {
                 markBar := bar
         } else if now - progress > STALL_MS / 1000
             return "timeout"
-        if now - start > 300                     ; no fight takes 5 minutes
+        if now - start > ctl.Longest             ; no fight takes that long
             return "timeout"
         while Clock() - now < 0.014              ; about one decision per game frame
             Pause1()
@@ -548,8 +527,10 @@ Reel() {
 ; Reads one row through the middle of the reel track. Results are 0..1 along the
 ; track, "" when not seen: fish centre, edges of the white bar, arrow centre.
 ReadTrack(area, skin, &fish, &left, &right, &arrow) {
+    if HasMethod(rodPlay, "Track")               ; this rod's bar is not one colour
+        return rodPlay.Track(area, &fish, &left, &right, &arrow)
     fish := left := right := arrow := ""
-    w := area.w, f1 := -1, f2 := -1, l := -1, r := -1, a1 := -1, a2 := -1, mark := Marker(skin)
+    w := area.w, f1 := -1, f2 := -1, l := -1, r := -1, a1 := -1, a2 := -1, mark := Marker(skin), flash := rodPlay.Flash
     for part in [0.5, 0.3, 0.7] {                ; other rows only if the marker is hidden
         y := Floor(area.h * part), x := 0
         while x < w {
@@ -560,7 +541,7 @@ ReadTrack(area, skin, &fish, &left, &right, &arrow) {
                 if x - f1 < w * 0.03
                     f2 := x
             } else if part = 0.5 {
-                if Near(p, skin[1], skin[2])
+                if Near(p, skin[1], skin[2]) || flash && Near(p, flash[1], flash[2])
                     l := l < 0 ? x : l, r := x
                 else if Near(p, skin[3], skin[4])
                     a1 := a1 < 0 ? x : a1, a2 := x
@@ -578,6 +559,8 @@ ReadTrack(area, skin, &fish, &left, &right, &arrow) {
         arrow := (a1 + a2) / 2 / w
 }
 
+; Where to look for the reel track: a rod with a taller marker has its own ZONE.
+BarZone() => HasProp(rodPlay, "ZONE") ? rodPlay.ZONE : R_BAR
 ; Colour and tolerance of the fish marker that goes with a bar look.
 Marker(skin) => skin.Length > 4 ? [skin[5], skin[6]] : [C_FISH, T_FISH]
 
@@ -587,10 +570,14 @@ Marker(skin) => skin.Length > 4 ? [skin[5], skin[6]] : [C_FISH, T_FISH]
 ; position, speed and acceleration, works out where the bar will be once the clicks
 ; already sent take effect, and brakes when the stopping distance reaches the fish.
 ; The files in the rods folder extend this class. They can replace Look (read more from the
-; screen), Aim (where the bar should go) and Push (when to press).
+; screen), Aim (where the bar should go), Push (when to press) and Report (for the log). A static
+; Track replaces ReadTrack, for a bar that has no single colour.
 class ReelController {
     static Skins := [], Credit := ""             ; bar looks of the rod, tried before BAR_SKINS
+    static Flash := ""                           ; [colour, tolerance] the bar takes on for a moment
+    Smallest := 0.08, Longest := 300             ; narrowest bar, as a share of the track; seconds of a fight
     Stretch := false                             ; true = the bar changes its width in a fight
+    px := 0.5, pv := 0.0                         ; place and speed when a click sent now takes effect
     dir := 1                                     ; -1 while holding pushes the bar left
     __New(width) {
         this.SetWidth(width)
@@ -602,6 +589,7 @@ class ReelController {
     Reset() {
         this.x := "", this.v := 0.0, this.pf := "", this.vf := 0.0, this.miss := 0.0
     }
+    Report() => ""                               ; added to the line in the log after a fight
     Look(area, now) => 0                         ; area: the reel track, just read
     Aim(fish, lo) => fish
     ; bar is "" when it cannot be seen: the estimate then runs on by itself.
@@ -634,6 +622,7 @@ class ReelController {
             if to > from
                 d := to - from, x += v * d + 0.5 * s[2] * this.a * d * d, v += s[2] * this.a * d
         }
+        this.px := x, this.pv := v
         ; The bar centre can never get closer to a wall than half its width.
         this.fish := Clamp(fish + this.vf * this.lag, 0, 1)
         right := this.Push(Clamp(this.Aim(this.fish, lo), lo, 1 - lo), x, v)
@@ -943,22 +932,6 @@ MoveTo(x, y) {
     MouseMove Round(x), Round(y), 0
     MouseMove 1, 1, 0, "R"                       ; Roblox needs a real movement to hover
 }
-ClickAt(x, y) {
-    global mouseLocked
-    MouseGetPos &x0, &y0
-    MoveTo(x, y)
-    Sleep 35
-    MouseGetPos &x1, &y1
-    if Abs(x1 - x) + Abs(y1 - y) > 30 {          ; the game pulled the mouse back: it is locked
-        mouseLocked := true
-        MouseMove Round(x0 - x), Round(y0 - y), 0, "R"       ; turn the camera back
-        Note("Mouse is locked (shift lock or first person): prompts cannot be clicked, no more moves")
-        return
-    }
-    MouseHold(true)
-    Sleep 20
-    MouseHold(false)
-}
 PressKeys(keys) {
     if Active()
         Send keys
@@ -1052,9 +1025,14 @@ FishVisible() {
     static area := "", size := ""
     if HasMethod(rodPlay, "Open")
         return rodPlay.Open()
-    if size != cw "x" ch
-        area := Grab(R_BAR), size := cw "x" ch
+    zone := BarZone(), key := cw "x" ch " " zone[1] " " zone[2]
+    if size != key
+        area := Grab(zone), size := key
     area.Shot(), none := ""
+    if HasMethod(rodPlay, "Track") {             ; its marker is sure enough by itself
+        rodPlay.Track(area, &fish, &left, &right, &arrow)
+        return fish != "" && left != ""
+    }
     for look in BAR_SKINS {
         if Marker(look)[1] = none                ; no marker in this colour, as just seen
             continue
@@ -1074,7 +1052,7 @@ FishVisible() {
 
 ; Colours along the middle of the reel track, for the log: shows an unknown reel bar.
 TrackLook() {
-    area := Grab(R_BAR), area.Shot(), text := ""
+    area := Grab(BarZone()), area.Shot(), text := ""
     loop 9
         text .= Format("{:06X} ", area.Px(area.w * A_Index // 10, area.h // 2))
     return text
@@ -1092,13 +1070,15 @@ Note(text) {
     }
 }
 
-; Tooltip at the left edge, outside both scan regions.
+; Shown in the window and in a tooltip at the left edge, outside both scan regions.
 Status(text) {
     static shown := ""
     if text = shown
         return
     shown := text, x := 10, y := 300
     Note(text)
+    if panel
+        panel.SetStatus(text)
     try {
         WinGetClientPos &wx, &wy, , &wh, WIN
         x := wx + 10, y := wy + wh * 0.4
@@ -1122,7 +1102,7 @@ ToggleOverlay() {
     WinActivate WIN
     UpdateSize()
     WinGetClientPos &wx, &wy, , , WIN
-    for r in [R_SHAKE, R_BAR, R_POWER] {
+    for r in [BarZone(), R_POWER] {
         x := Round(wx + r[1] * cw) - 3, y := Round(wy + r[2] * ch) - 3
         w := Round((r[3] - r[1]) * cw) + 6, h := Round((r[4] - r[2]) * ch) + 6
         for b in [[x, y, w, 2], [x, y + h - 2, w, 2], [x, y, 2, h], [x + w - 2, y, 2, h]] {
