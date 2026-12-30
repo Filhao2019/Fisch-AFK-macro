@@ -22,7 +22,7 @@ test := '
 #Warn LocalSameAsGlobal, Off
 OnError((e, *) => (FileAppend("ERROR " e.Message " " e.Extra " line " e.Line "``n", "*"), ExitApp(2)))
 SetTimer(() => (FileAppend("ERROR took too long``n", "*"), ExitApp(3)), -60000)
-global running := false, paused := false, focus := true, SHAKING := "", NAV_KEY := "\", CAST_MODE := "Instant", SHAKE_MAX := 1500, STALL_MS := 700, SHAKE_GAP := 60
+global dodge := false, running := false, paused := false, focus := true, SHAKING := "", NAV_KEY := "\", CAST_MODE := "Instant", SHAKE_MAX := 1500, STALL_MS := 700, SHAKE_GAP := 60
 global CAST_SETTLE := 100, CAST_HOLD := 50, INSTANT_HOLD := 50, SMART_WAIT := 600, cw := 1920, ch := 1080, WIN := "", looping := false, fails := 0, panel := "", fights := 0
 global navOn := false, navWin := 0, gameId := 1, canFocus := true, SAVE_FILE := A_ScriptFullPath ".ini", held := false, MAX_RESETS := 5, ROD_SLOT := "1"
 global waited := false, catchPause := 2000, pauseOk := 2000, pauseSettled := false, barSeen := false, shook := false

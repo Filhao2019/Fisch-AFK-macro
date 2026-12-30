@@ -73,10 +73,11 @@ class Profiles {
         "OwnBarY",     ["int", -300, 300, 0],
         "OwnFishY",    ["int", -30, 30, -22],
         "NavKey",      ["key", "", "", "\"],
+        "Lamprey",     ["bool", 0, 1, false],
         "LogOn",       ["bool", 0, 1, true],
         "AutoSave",    ["bool", 0, 1, true])
-    static Shared := ["NavKey", "LogOn", "AutoSave"]     ; these belong to no rod
-    static IsShared(key) => key = "NavKey" || key = "LogOn" || key = "AutoSave"
+    static Shared := ["NavKey", "Lamprey", "LogOn", "AutoSave"]     ; these belong to no rod
+    static IsShared(key) => key = "NavKey" || key = "Lamprey" || key = "LogOn" || key = "AutoSave"
 
     static Init(path) {
         this.File := path
@@ -579,6 +580,9 @@ class SettingsUI {
         this.Field("Control", "Control:", "The value on your rod's card in the game, with bait and enchants. 0.2 means 20%. More Control makes the bar wider.")
         this.Row(26), this.Text(28, 3, 232, 20, "Bar width:"), this.bar := this.Own("Text", 266, 1, 200, 22, "bar", {seen: ""}, "+0x10D")
         this.barHint := this.Text(474, 4, 88, 18, "", SettingsUI.Soft, 9)
+        this.Card("Legionnaire Lamprey")
+        this.Row(28), this.Tick("Lamprey", 28, 440, "Dodge its attacks and play its boss fight (all profiles)")
+        this.Help("Moves the bar away from the red swords and orange fields, and plays the 60 seconds after the catch. Turn it off for other fish.")
         this.Card("Bar movement", bar)
         this.Field("ReelLag", "Delay of the bar (ms):", "Normal: 40. Time from a click to seeing the bar react.")
         this.Field("BarAccel", "Speed-up of the bar:", "Normal: 1. How fast the bar gains speed, in track widths per second squared. Only the first guess: the macro measures it while reeling.")

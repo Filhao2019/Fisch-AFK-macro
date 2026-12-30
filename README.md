@@ -7,11 +7,11 @@ An AutoHotkey v2 script that runs the fishing loop in the Roblox game Fisch: cas
 
 ## Status
 
-Early version. All testing in the real game was on one PC, on 26 to 28 December 2026. The log counts fights, not catches.
+Early version. All testing in the real game was on one PC, on 26 to 30 December 2026. The log counts fights, not catches.
 
 - **Longest run:** 3 hours 5 minutes with Pinion's Aria, 738 fights, 6 resets. It recovered from each reset by itself. In that run the script stood still once for almost 9 minutes. This was with an earlier build, which still looked for the power bar in `Instant`.
 - **`Smart` shaking and the new `Instant` cast (now the defaults):** about 250 casts with Lemonade Serenade in 49 minutes, no resets. The longest run was 27 minutes with 143 fights. In about 90 casts the script had to shake, in the others the fish came by itself.
-- **Pinion's Aria:** checked frame by frame in recordings of 27 fights, all landed. They include a Megalodon as a perfect catch, with 13 notes in a row and the bar at times only 13% of the track wide.
+- **Pinion's Aria:** new steering since 30 December. In its last test, 6 real fights with 56 notes, checked in a recording, no note was missed, with at most 11 in a row. The test kept off easy fish on purpose to make those fights longer. It then made perfect catches of a Scylla (25 notes in a row, recorded) and a Witherbloom (29 in a row, from the log and the player's report). A first try at the Witherbloom was lost after 6 notes without a missed note: the fish got away before Resonance. Heavy programs in the background can make it miss notes. The version before it was checked frame by frame in recordings of 27 fights, all landed. They include a Megalodon as a perfect catch, with 13 notes in a row and the bar at times only 13% of the track wide.
 - **Perfect casting at different ping:** on a mock window with an evenly moving power bar, 28 to 30 of 30 casts were perfect at each fixed delay from 10 to 300 ms, and 29 of 30 at 500 ms. The real bar moves less evenly, so expect less in the game. Changing ping was not tested.
 - **The other special rods (26 of 28):** not used in the game yet. The table below shows what each rod was checked against. Expect some of them to need changes.
 
@@ -53,7 +53,7 @@ Some rods change the reeling minigame. Each has its own file in the `rods` folde
 | Rod | What the script does | Checked against |
 |---|---|---|
 | Lemonade Serenade | Follows the bar while it is squeezed. The quick taps make the lemon drops by themselves | Recordings of 5 real fights, simulation |
-| Pinion's Aria | Follows the fish, moves under each note just before it lands, then goes back. Keeps both if they fit. `SAFETY` in its file sets how early it leaves | Recordings of real fights, simulation |
+| Pinion's Aria | Goes for a perfect catch, so notes come before the fish. Follows the fish, moves under each note before it lands, and keeps both if they fit. After 7 notes in a row it goes from note to note and thinks one note ahead. `SAFETY` in its file sets how early it leaves the fish | 7 recorded real fights, recordings of 6 other fights, simulation |
 | Tranquility Rod | Presses D F J K when a note reaches the line. Leave the keys and the falling direction on their defaults | Drawn pictures |
 | Dreambreaker | Notices when the controls are swapped, and swaps too | Simulation |
 | Requiem | Presses and lets go every 0.2 s for the bonus. Raise `PRESS` and `PAUSE` in its file if the line snaps | Simulation, one wiki picture |
@@ -101,6 +101,16 @@ To add a rod: copy a file in `rods`, change the class, add an `#Include` line un
 The rules of the rods come from [fischipedia.org](https://fischipedia.org/wiki/Fishing_Rods). The lane layout and the click speed for Requiem come from DeepFish by Yato. The keyboard-only shaking follows what FischMate does; no code was copied from either.
 
 The bar colours of 14 rods and the layout of Stellarwave Melody and Lullaby come from [FischMacro by NoOnesZ](https://github.com/NoOnesZ/FischMacro) (MIT licence). The place of Black Fairy's knife and the buttons for Bellona's Waraxe come from [FischFlow by Dimasbdev](https://github.com/Dimasbdev/Fisch-Flow-Macro). The idea to look for lines, the meaning of Noiseform's signs and some bar colours come from DeepFish by Yato. The code was written new.
+
+## Legionnaire Lamprey
+
+This fish attacks the bar while you reel it, and a fight of about 60 seconds follows the catch. Tick **Dodge its attacks and play its boss fight** on the Minigame page (off by default, the same for all profiles). Turn it off again for other fish: scenery or rod effects can look like an attack. You need `rods\Legionnaire Lamprey.ahk`.
+
+- **Red swords and orange fields:** the bar leaves just in time and goes back to the fish.
+- **Boss fight:** starts by itself after the catch. To repeat it, talk to the Overseer and press `F1` when the bar is on the screen.
+- **Arrows from the sides are not dodged.** How they fly is not known yet.
+
+**Not used in the game yet.** Swords, fields, health and spears were read correctly in the video frames that show them clearly (11 checks in 7 frames). In simulation 0 to 6% of the attacks hit in the boss fight instead of about 20%, but the timing (1 second of warning) comes from the wiki and the reach of a sword is a guess. The log notes each loss of health in the boss fight and what was on the screen.
 
 ## Hotkeys
 

@@ -63,13 +63,13 @@ for row in [[LS, 0.2], [PA, 0.0], ["Tranquility Rod", 0.15], ["Dreambreaker", 0.
 }
 config := Map("Rod", LS, "Control", 0.2, "Shaking", "Smart", "SmartWait", 2000, "CastMode", "Instant", "InstantHold", 300, "CastHold", 1000, "ReleaseLead", 85, "AutoLead", 1
     , "ReelLag", 40, "BarAccel", 1.0, "Brake", 0.65, "CatchPause", 2000, "StallMs", 15000, "ShakeMax", 40000, "MaxResets", 5
-    , "RodSlot", "1", "ActionKey", "Shift", "Colours", "Recommended", "OwnTolerance", 14, "OwnBar", "", "OwnFish", "", "OwnGame", "", "OwnBarY", 0, "OwnFishY", -22, "NavKey", "\", "LogOn", 1, "AutoSave", 1)
+    , "RodSlot", "1", "ActionKey", "Shift", "Colours", "Recommended", "OwnTolerance", 14, "OwnBar", "", "OwnFish", "", "OwnGame", "", "OwnBarY", 0, "OwnFishY", -22, "NavKey", "\", "Lamprey", 0, "LogOn", 1, "AutoSave", 1)
 Same("all keys and types", Profiles.Get(), config)
 
 ; --- Saving ---
 mine := Map("Control", 0.35, "Shaking", "Shake", "SmartWait", 1500, "CastMode", "Timed", "InstantHold", 250, "CastHold", 750, "ReleaseLead", 120, "AutoLead", 0
     , "ReelLag", 55, "BarAccel", 1.25, "Brake", 0.55, "CatchPause", 1800, "StallMs", 20000, "ShakeMax", 60000, "MaxResets", 9
-    , "RodSlot", "3", "ActionKey", "Right click", "Colours", "Own", "OwnTolerance", 9, "OwnBar", "FF00AA,12AB9F", "OwnFish", "102030", "OwnGame", "00FF10", "OwnBarY", -33, "OwnFishY", 21, "NavKey", "#", "LogOn", 0, "AutoSave", 0)
+    , "RodSlot", "3", "ActionKey", "Right click", "Colours", "Own", "OwnTolerance", 9, "OwnBar", "FF00AA,12AB9F", "OwnFish", "102030", "OwnGame", "00FF10", "OwnBarY", -33, "OwnFishY", 21, "NavKey", "#", "Lamprey", 1, "LogOn", 0, "AutoSave", 0)
 for key, v in mine {                             ; one at a time: nothing else may change
     want := Profiles.Get(PA), want[key] := v
     Profiles.Save(PA, Map(key, v)), Same("save and load " key, Profiles.Get(PA), want)
@@ -221,7 +221,7 @@ Type_(wait, "2800"), Press("Auto-save"), Eq("Auto-save on saves what is open", P
 ; --- Every setting: change it in the window, save it, read it back ---
 Profiles.Add("Mine", LS), ui.Load(), Choose("Mine")
 global other := Map("Rod", "Requiem", "Control", 0.35, "Shaking", "Shake", "SmartWait", 1500, "CastMode", "Timed", "InstantHold", 250, "CastHold", 750, "ReleaseLead", 120, "AutoLead", 0
-    , "ReelLag", 55, "BarAccel", 1.25, "Brake", 0.55, "CatchPause", 1800, "StallMs", 20000, "ShakeMax", 60000, "MaxResets", 9, "RodSlot", "3", "ActionKey", "Right click", "Colours", "Own", "OwnTolerance", 9, "NavKey", "#", "LogOn", 0)
+    , "ReelLag", 55, "BarAccel", 1.25, "Brake", 0.55, "CatchPause", 1800, "StallMs", 20000, "ShakeMax", 60000, "MaxResets", 9, "RodSlot", "3", "ActionKey", "Right click", "Colours", "Own", "OwnTolerance", 9, "NavKey", "#", "Lamprey", 1, "LogOn", 0)
 needs := Map("InstantHold", ["CastMode", "Instant"], "CastHold", ["CastMode", "Timed"], "ReleaseLead", ["CastMode", "Perfect"], "AutoLead", ["CastMode", "Perfect"], "SmartWait", ["Shaking", "Smart"], "OwnTolerance", ["Colours", "Own"], "ActionKey", ["Rod", "Black Fairy"])
 ControlOf(key) {
     if ui.fields.Has(key)
@@ -252,7 +252,7 @@ Use(key, v) {                                    ; through the control itself, a
 Eq("the list covers every setting", other.Count, Profiles.Spec.Count - 5)     ; Rod instead of AutoSave, and without the picker
 for auto in [1, 0]
     for key, v in other {
-        Profiles.ResetToDefaults("Mine"), Profiles.Save("Mine", Map("Rod", LS, "NavKey", "\", "LogOn", 1, "AutoSave", auto)), ui.Load()
+        Profiles.ResetToDefaults("Mine"), Profiles.Save("Mine", Map("Rod", LS, "NavKey", "\", "Lamprey", 0, "LogOn", 1, "AutoSave", auto)), ui.Load()
         if needs.Has(key)
             ui.Pick(needs[key]*), ui.SaveNow()
         want := Profiles.Get("Mine"), was := want.Clone(), want[key] := v, n := calls.Length, name := key (auto ? ", Auto-save on" : ", Auto-save off")

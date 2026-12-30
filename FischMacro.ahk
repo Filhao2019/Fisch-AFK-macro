@@ -108,11 +108,13 @@ global RODS := Map()
 #Include "*i %A_LineFile%\..\rods\Verdant Oath.ahk"
 #Include "*i %A_LineFile%\..\rods\Astraeus Serenade.ahk"
 #Include "*i %A_LineFile%\..\rods\Masterline Rod.ahk"
+#Include "*i %A_LineFile%\..\rods\Legionnaire Lamprey.ahk"
 #Include ui\SettingsUI.ahk
 global rodPlay := ReelController, allSkins := BAR_SKINS
 global ownLook := ""                             ; the user's own bar colours, or "" for the recommended ones
 global ownGame := []                             ; the same for a thing in the minigame, or none
 global useLines := false                         ; look for the edges of the bar, not for its colours
+global dodge := false                            ; dodge the attacks of the Legionnaire Lamprey
 global barDy := 0                                ; how much lower than in its LOOK the bar was found
 global heldRight := false, tapped := ""          ; right button down, key that is down for a moment
 
@@ -156,6 +158,7 @@ ApplySettings(m) {
     MAX_RESETS := m["MaxResets"], ROD_SLOT := m["RodSlot"], LOG_ON := m["LogOn"], ACTION_KEY := m["ActionKey"]
     rodPlay := RODS.Has(ROD) ? RODS[ROD] : ReelController
     ownLook := m["Colours"] = "Own" ? PickedLook(m) : "", ownGame := [], barDy := 0
+    dodge := m["Lamprey"] && IsSet(Lamprey)
     useLines := m["Colours"] = "Lines" && !HasMethod(rodPlay, "Play")
     if ownLook
         for c in StrSplit(m["OwnGame"], ",")
@@ -528,6 +531,8 @@ NavRestore() {
 
 ; Returns "nothing" if marker and bar were gone at once: that was not a fight.
 Reel() {
+    if dodge && Lamprey.Visible()
+        return Lamprey.Play()
     Status("Reeling")
     if HasMethod(rodPlay, "Play")                ; not a bar at all
         return rodPlay.Play()
@@ -537,6 +542,10 @@ Reel() {
     start := Clock(), last := start, lastSeen := start, progress := start
     markFish := -1, markBar := -1, lastWhite := 0, same := 0, lastFish := "", lastBar := start
     locked := true, lockedAt := "", skin := skinSeen, picked := false
+    if dodge {                                   ; more above and below the track than the bar needs
+        zone := BarZone(), more := 55 / 1080, middle := (zone[2] + zone[4]) / 2
+        attacks := Grab([zone[1], middle - more, zone[3], middle + more]), ctl.guard := Lamprey()
+    }
 
     loop {
         if !Active()
@@ -582,6 +591,9 @@ Reel() {
         else if fish != "" && lastFish != "" && (Abs(fish - lastFish) > 0.1 || now - lastBar > 0.6)
             fish := ""
 
+        hidden := fish = "" && bar != "" && ctl.x != "" && now - lastSeen < ctl.Blind
+        if hidden                                ; something lies over the marker: play on
+            fish := lastFish
         if fish = "" {
             ; Marker missing but the bar is where it should be: a flicker, keep the
             ; button as it is. Otherwise the minigame is over: release at once, or the
@@ -590,13 +602,13 @@ Reel() {
             if bar = "" || ctl.x = "" || Abs(bar - ctl.x) > 0.1 || now - lastSeen > 0.08
                 MouseHold(false)
             if now - lastSeen > END_MS / 1000 {  ; caught or lost
-                Note("fight of " Round(lastSeen - start, 1) " s" ctl.Report())
+                Note("fight of " Round(lastSeen - start, 1) " s" ctl.Report() (dodge && ctl.guard.dodged ? ", dodged " ctl.guard.dodged : ""))
                 return lastSeen - start < 1 ? "nothing" : "ok"
             }
             Pause1()
             continue
         }
-        lastSeen := now, lastFish := fish
+        lastSeen := hidden ? lastSeen : now, lastFish := fish
 
         ; Input does nothing for up to 1.2 s. Forget speeds until the bar really moves.
         if locked {
@@ -608,8 +620,10 @@ Reel() {
                 ctl.Reset()
         }
         ctl.Look(area, now)
+        if dodge
+            attacks.Shot(), ctl.guard.Look(attacks, attacks.h // 2, now)
         MouseHold(ctl.Step(fish, bar, now - last))
-        last := now
+        last := now, ctl.Rest(now)
 
         ; Long fights are normal, so time out only when nothing on the bar moves.
         if Abs(fish - markFish) > 0.004 || (bar != "" && Abs(bar - markBar) > 0.004) {
@@ -856,6 +870,8 @@ class ReelController {
     Smallest := 0.08, Longest := 300             ; narrowest bar, as a share of the track; seconds of a fight
     Stretch := false                             ; true = the bar changes its width in a fight
     px := 0.5, pv := 0.0                         ; place and speed when a click sent now takes effect
+    Blind := 0                                   ; seconds to play on while only the marker cannot be seen
+    guard := ""                                  ; tells the bar where not to be
     dir := 1                                     ; -1 while holding pushes the bar left
     Reach := 0.0                                 ; if the bar has more to each side than what counts: half of all of it
     __New(width) {
@@ -870,6 +886,7 @@ class ReelController {
     }
     Report() => ""                               ; added to the line in the log after a fight
     Look(area, now) => 0                         ; area: the reel track, just read
+    Rest(now) => 0                               ; after the click, for reading that takes long
     Aim(fish, lo) => fish
     ; bar is "" when it cannot be seen: the estimate then runs on by itself.
     Step(fish, bar, dt) {
@@ -904,7 +921,10 @@ class ReelController {
         this.px := x, this.pv := v
         ; The bar centre can never get closer to a wall than half its width.
         this.fish := Clamp(fish + this.vf * this.lag, 0, 1)
-        right := this.Push(Clamp(this.Aim(this.fish, lo), lo, 1 - lo), x, v)
+        target := Clamp(this.Aim(this.fish, lo), lo, 1 - lo)
+        if this.guard                            ; something is about to hit the bar
+            target := this.guard.Steer(this, target, lo)
+        right := this.Push(target, x, v)
         this.sent.Push([this.t, right ? 1 : -1])
         while this.sent.Length > 2 && this.sent[2][1] < this.t - 0.3
             this.sent.RemoveAt(1)
@@ -1363,6 +1383,8 @@ ArrowAndMarker(area, look, fish, arrow) {
 FishVisible() {
     global skinSeen, barDy
     static area := "", size := ""
+    if dodge && Lamprey.Visible()                ; its second fight
+        return true
     if HasMethod(rodPlay, "Open")
         return rodPlay.Open()
     if useLines || !ownLook && HasProp(rodPlay, "LOOK") {

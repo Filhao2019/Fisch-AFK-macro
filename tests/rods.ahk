@@ -7,7 +7,24 @@
 OnError((e, *) => (FileAppend("ERROR " e.Message " " e.Extra " line " e.Line " " e.File "`n" e.Stack "`n", "*"), ExitApp(2)))
 SetTimer(() => ExitApp(3), -600000)
 N := A_Args.Length ? Integer(A_Args[1]) : 40, ONLY := A_Args.Length > 1 ? A_Args[2] : "", bad := 0
-FALL := 1.2                                      ; seconds a note of Pinion's Aria can be seen falling
+; Notes of Pinion's Aria, measured in recordings of eight fights (heights: 0 = top of the screen, 1 = bottom).
+; Every fight has the same rhythm. The root of the way a note has fallen grows evenly.
+GAPS := [1.80, 1.67, 1.54, 1.42, 1.32, 1.22, 1.12, 1.04, 0.97]   ; seconds between two landings, then always the last
+; How far a note lands from the one before: the smallest of 164 measured jumps, then every 5% up to the largest.
+JUMPS := [0.00, 0.01, 0.02, 0.04, 0.06, 0.09, 0.10, 0.12, 0.14, 0.16, 0.19, 0.20, 0.22, 0.25, 0.27, 0.30, 0.34, 0.37, 0.40, 0.47, 0.66]
+WILD := false                                    ; true = anywhere, which is harder than the real thing
+PlaceNote(last, r) {
+    if WILD || last = ""
+        return r.U(0.08, 0.92)
+    loop {
+        i := r.U(1, JUMPS.Length), k := Floor(i), step := JUMPS[k] + (i - k) * (JUMPS[Min(k + 1, JUMPS.Length)] - JUMPS[k])
+        if (x := last + (r.F() < 0.5 ? -step : step)) > 0.08 && x < 0.92
+            return x
+    }
+}
+NoteSpeed(i) => 0.4 * 1.0247 ** (i - 1)
+NoteHeight(i, before) => -0.0556 + (Sqrt(0.9606) - NoteSpeed(i) * before) ** 2      ; this many seconds before it lands
+InPicture(rod, y) => (y - rod.TOP) / (rod.BOTTOM - rod.TOP)
 class Rng {                                      ; seeded, so every controller gets the same fish
     __New(seed) {
         this.s := Mod(seed * 48271 + 11, 2147483647)
@@ -43,6 +60,7 @@ Fight(kind, rule, res, width, accel, speed, seed) {
     b := 0.5, v := 0.0, w := width, prog := 0.2, u := false, f := 0.5, ins := 0, n := 0, count := 0, all := 0
     q := [], next := 0.0, last := 0.0, t := 0.0, c := kind(width), charge := 0.0, up := 0.0, falling := []
     notes := [], nextNote := 1.0, marks := [], flips := -1.0, snapped := false
+    lands := 3.0, made := 0, lastNote := "", row := 0, scan := false, lastHit := 0
     spot := "", left := 0, nextHit := 0.0, off := false, lit := false, beat := 0.75
     while t < 90 && prog > 0 && prog < 1 && !snapped {
         t += dt, h := w / 2
@@ -55,11 +73,16 @@ Fight(kind, rule, res, width, accel, speed, seed) {
         if t >= next {                           ; controller tick, sees the bar as it is now
             d := t - last, last := t
             if rule = "Pinion" && HasProp(c, "notes") {
-                seen := [], land := HasProp(kind, "LAND") ? kind.LAND : 1
+                seen := [], c.now := t, scan := !scan
                 for p in notes                   ; the last part of the way is not in the picture
-                    if p[2] * land > 0.02 && p[2] * land < 0.98
-                        seen.Push([Px762(p[1]), p[2] * land])
+                    if scan && NoteSpeed(p[3]) * (p[2] - t) < 0.98 && g.F() > 0.03 {     ; now and then one is not found
+                        y := InPicture(kind, NoteHeight(p[3], p[2] - t) + g.U(-0.002, 0.002))
+                        if y > 0.06 && y < 0.98
+                            seen.Push([Px762(p[1]) + g.U(-0.003, 0.003), y])
+                    }
                 c.Follow(seen, t)
+                if HasProp(c, "row") && c.open && t > c.open.land + 0.1
+                    c.Judge(lastHit)
             }
             if rule = "Migu" && HasProp(c, "marks") {
                 c.now := t
@@ -79,7 +102,7 @@ Fight(kind, rule, res, width, accel, speed, seed) {
             }
             if c.Stretch
                 c.SetWidth(w)
-            q.Push([t + 0.033, c.Step(Px762(f), Px762(b), d)]), next := t + tk.U(0.014, 0.020)
+            q.Push([t + SENT, c.Step(Px762(f), Px762(b), d)]), next := t + tk.U(0.014, 0.020)
         }
         on := Abs(f - b) <= h
         while q.Length && q[1][1] <= t {
@@ -113,13 +136,17 @@ Fight(kind, rule, res, width, accel, speed, seed) {
             }
         }
         if rule = "Pinion" {
-            if t >= nextNote
-                notes.Push([g.U(0.08, 0.92), 0.0]), nextNote := t + g.U(1, 2)
-            for p in notes
-                p[2] += dt / FALL
-            if notes.Length && notes[1][2] >= 1 {
-                all++, hit := Abs(notes[1][1] - b) <= h, count += hit, notes.RemoveAt(1)
-                prog += hit ? 0.03 : -0.10, w := Clamp(w + (hit ? 0.025 : -0.15), 0.12, width + 0.2)
+            if notes.Length < 3
+                made++, notes.Push([lastNote := PlaceNote(lastNote, g), lands, made]), lands += GAPS[Min(made, GAPS.Length)]
+            if row >= 7                          ; Resonance: narrower, and the fish comes along
+                w := Max(width - 0.2, w - 0.075 * dt), f += (b - f) * 4 * dt, fi.f := fi.src := fi.dst := f
+            if t >= notes[1][2] {
+                all++, hit := Abs(notes[1][1] - b) <= h + EDGE, count += hit, note := notes.RemoveAt(1), lastHit := hit ? 1 : -1
+                prog += hit ? 0.03 : -0.10
+                if hit
+                    row++, w := row > 7 ? w : Min(w + 0.025, width + 0.2)
+                else
+                    w := row >= 7 ? width : Max(0.12, w - 0.15), row := 0
             }
         }
         if rule = "Migu" && marks.Length && t >= marks[1][2] + 1.65 {
@@ -154,15 +181,17 @@ Fight(kind, rule, res, width, accel, speed, seed) {
             b := wall, v := -0.4 * v
         else if b > 1 - wall
             b := 1 - wall, v := -0.4 * v
-        n++, ins += on, prog += (on ? speed : -speed) * dt
+        n++, ins += on, prog += (on ? speed : -Max(speed, rule = "Pinion" ? 0.015 : 0)) * dt
     }
-    return [t, prog >= 1, ins / n, count, all]
+    return [t, prog >= 1, ins / n, count, all, prog >= 1 && count = all]
 }
+EDGE := 0.0                                      ; how far beside the bar a note still counts. Real: up to 0.02
+SENT := 0.033                                    ; seconds from a decision to the click
 Many(kind, rule, res, width, accel, speed) {
-    s := [0, 0, 0, 0, 0]
+    s := [0, 0, 0, 0, 0, 0]
     loop N {
         o := Fight(kind, rule, res, width, accel, speed, A_Index * 1000 + Round(res * 100))
-        loop 5
+        loop 6
             s[A_Index] += o[A_Index] / N
     }
     return s
@@ -240,10 +269,13 @@ if ONLY = "" || ONLY = "Pinion's Aria" {         ; its bar and marker, in the co
             pic.Rect((A_Index - 1) * 195, 20, A_Index = 4 ? 193 : 195, 33, rail[A_Index])
         if right > left {
             l := Round(left * 778), n := Round((right - left) * 778)
-            pic.Rect(l, 13, n, 46, look = "red" || look = "pink" ? 0xB7ACCD : 0xB5E2FC)
+            if look = "glow"                     ; for a moment after a caught note, strongest beside the bar
+                loop 13
+                    k := 13 - A_Index, pic.Rect(l - 3 * k, 0, n + 6 * k, 68, 0x9FAACA - 0x020203 * k), pic.Rect(l - 3 * k, 20, n + 6 * k, 33, 0xC8D0E8)
+            pic.Rect(l, 13, n, 46, look = "red" || look = "pink" ? 0xB7ACCD : look = "glow" ? 0xC4D0FD : 0xB5E2FC)
             loop n - 6 {
                 t := Mod(A_Index, 110) / 110
-                pic.Rect(l + 2 + A_Index, 16, 1, 40, look = "red" ? 0xCB5B70 : look = "pink" ? 0xC58FB8 : look = "hollow" ? 0x9E8AA2
+                pic.Rect(l + 2 + A_Index, 16, 1, 40, look = "red" ? 0xCB5B70 : look = "pink" ? 0xC58FB8 : look = "hollow" ? 0x9E8AA2 : look = "glow" ? 0xD2E4FE
                     : Round(0xA1 + 0x31 * t) << 16 | Round(0xD8 - 0x2E * t) << 8 | 0xFD)
             }
         }
@@ -263,16 +295,31 @@ if ONLY = "" || ONLY = "Pinion's Aria" {         ; its bar and marker, in the co
     See("bar and marker", 0.35, 0.65, 0.5), See("bar at the left end", 0, 0.3, 0.1), See("bar at the right end", 0.7, 1, 0.9)
     See("narrow bar", 0.4, 0.5, 0.45), See("very narrow bar", 0.4, 0.46, 0.7), See("very narrow dull bar", 0.4, 0.46, 0.7, "hollow"), See("wide bar", 0.2, 0.75, 0.3), See("marker outside the bar", 0.5, 0.8, 0.2)
     See("only the borders of the bar are bright", 0.5, 0.8, 0.2, "hollow"), See("red bar", 0.26, 0.56, 0.4, "red"), See("pink bar", 0.26, 0.56, 0.4, "pink")
+    See("glowing bar", 0.3, 0.6, 0.45, "glow"), See("very narrow glowing bar", 0.4, 0.46, 0.43, "glow")
     See("marker without a bar", 0, 0, 0.5), See("rail alone", 0, 0, "")
-    c := RODS["Pinion's Aria"](0.3)
-    for name, parts in Map("double note", [[0, 40], [40, 40], [17, 0], [17, 10]], "single note", [[0, 40], [17, 0]]) {
-        pic := Canvas(778, 672)
-        for q in parts
-            pic.Rect(300 + q[1], 200 + q[2], name = "single note" ? (q[2] ? 24 : 16) : (q[2] = 40 ? 22 : 45), q[2] = 40 ? 20 : 14, q[2] = 40 ? 0xB6CFFF : 0xD6C0FF)
-        pic.Rect(500, 300, 200, 90, 0xB6CFFF), got := c.Find(pic), wide := name = "single note" ? 33 : 62
-        Check("Pinion's Aria, " name " is found, a big patch in its colour is not", got.Length = 1
-            && Abs(got[1][1] - (300 + wide / 2) / 778) < 0.01 && Abs(got[1][2] - 259 / 672) < 0.005)
+    DrawNote(pic, x, y, double) {                ; its upper left corner. Double ones are 62 x 60 pixels, single ones 34 x 60
+        for q in double ? [[0, 40], [40, 40], [17, 0], [17, 10]] : [[0, 40], [17, 0]]
+            pic.Rect(x + q[1], y + q[2], double ? (q[2] = 40 ? 22 : 45) : (q[2] ? 24 : 16), q[2] = 40 ? 20 : 14, q[2] = 40 ? 0xB6CFFF : 0xD6C0FF)
     }
+    HasNote(list, x, y, double) {                ; with the right middle and lower end
+        for g in list
+            if Abs(g[1] - (x + (double ? 31 : 16.5)) / 778) < 0.01 && Abs(g[2] - (y + 59) / 812) < 0.005
+                return true
+        return false
+    }
+    for double in [true, false] {                ; every picture gets a new controller: only its first look covers all of it
+        c := rodPlay(0.3), pic := Canvas(778, 812), DrawNote(pic, 300, 200, double), pic.Rect(500, 300, 200, 90, 0xB6CFFF), got := c.Find(pic)
+        Check("Pinion's Aria, " (double ? "double" : "single") " note is found, a big patch in its colour is not", got.Length = 1 && HasNote(got, 300, 200, double))
+        half := whole := 0
+        loop 81 {                                ; the quick look goes down to 284: a note there is read to its end, or not at all
+            c := rodPlay(0.3), c.scans := 1, y := 219 + A_Index, pic := Canvas(778, 812), DrawNote(pic, 300, y, double)
+            if (got := c.Find(pic)).Length
+                HasNote(got, 300, y, double) ? whole++ : half++
+        }
+        Check("Pinion's Aria, " (double ? "double" : "single") " note half below the quick look: " whole " read whole, " half " cut", whole > 50 && !half)
+    }
+    c := rodPlay(0.3), pic := Canvas(778, 812), DrawNote(pic, 100, 90, true), DrawNote(pic, 600, 500, false), got := c.Find(pic)
+    Check("Pinion's Aria, two notes in one picture", got.Length = 2 && HasNote(got, 100, 90, true) && HasNote(got, 600, 500, false))
     rodPlay := ReelController, pic := Canvas(762, 28), pic.Rect(200, 0, 230, 28, 0xCF4B4B), pic.Rect(300, 0, 8, 28, C_FISH)
     ReadTrack(pic, BAR_SKINS[1], &mark, &left, &right, &arrow)
     Check("other rods: red is not a bar", mark != "" && left = "")
@@ -285,10 +332,11 @@ if ONLY = "" || ONLY = "Pinion's Aria" {         ; when the bar leaves the fish 
         c.DefineProp("Aim", {Call: (me, f, lo) => aim := rod.Prototype.Aim.Call(me, f, lo)})
         loop Round(seconds * 60) {
             now := A_Index / 60, seen := [[0.1, 0.6]]        ; and a cloud in the colour of a note
-            for n in notes
-                if (y := rod.LAND * (1 - (n[2] - now) / FALL)) > 0.02 && y < 0.98
+            for i, n in notes
+                if NoteSpeed(i) * (n[2] - now) < 0.98 && (y := InPicture(rod, NoteHeight(i, n[2] - now))) > 0.06 && y < 0.98
                     seen.Push([n[1], y])
-            c.Follow(seen, now), sent.Push(c.Step(fish, x, 1 / 60)), u := sent.RemoveAt(1) ? 1 : -1
+            c.now := now, c.Follow(Mod(A_Index, 2) ? seen : [], now)      ; as Look does: notes every second time
+            sent.Push(c.Step(fish, x, 1 / 60)), u := sent.RemoveAt(1) ? 1 : -1
             v += 2 * u / 60, x := Clamp(x + v / 60, 0.15, 0.85), v := x = 0.15 || x = 0.85 ? 0.0 : v
             out.Push([now, aim, x])
         }
@@ -303,13 +351,119 @@ if ONLY = "" || ONLY = "Pinion's Aria" {         ; when the bar leaves the fish 
     At(out, t) => out[Round(t * 60)][3]
     close := Drop([[0.68, 2]], 4), away := Drop([[0.9, 2]], 4)
     Check("Pinion's Aria, a cloud in the colour of a note is ignored", Leaves(Drop([], 2)) = 99)
-    Check("Pinion's Aria, a high note leaves the bar on the fish, until " Round(2 - Leaves(away), 2) " s before it lands", 2 - Leaves(away) < 0.75 * FALL)
+    Check("Pinion's Aria, a high note leaves the bar on the fish, until " Round(2 - Leaves(away), 2) " s before it lands", 2 - Leaves(away) < 1)
     Check("Pinion's Aria, leaves " Round(2 - Leaves(close), 2) " s before a near note and earlier for a far one", Leaves(away) < Leaves(close) - 0.1)
     Check("Pinion's Aria, is at both in time: " Round(At(close, 2), 2) " " Round(At(away, 2), 2), Abs(At(close, 2) - 0.68) < 0.15 && Abs(At(away, 2) - 0.9) < 0.15)
     Check("Pinion's Aria, wants the fish again right after it: " Round(away[126][2], 2) ", is there 1.5 s later: " Round(At(away, 3.5), 2), Abs(away[126][2] - 0.5) < 0.01 && Abs(At(away, 3.5) - 0.5) < 0.05)
     Check("Pinion's Aria, a note beside the fish: keeps both", Abs(At(close, 2) - 0.5) < 0.15)
     two := Drop([[0.75, 2], [0.3, 3]], 4)
     Check("Pinion's Aria, two notes: first " Round(At(two, 2), 2) ", then " Round(At(two, 3), 2), Abs(At(two, 2) - 0.75) < 0.15 && Abs(At(two, 3) - 0.3) < 0.15)
+
+    ; The 1st, 8th and 19th note of one recorded fight: speed of the note before, seconds between two looks, second
+    ; in which the bar flashed, and the heights of its lower end in pixels at 1920 x 1080.
+    for f in [[0, 1 / 15, 1.567, "81 99 120 143 167 193 223 254 286 321 356 394 434 476 518 562 606 650 697 743 790"]
+        , [0.468, 1 / 15, 1.350, "73 93 116 142 174 207 242 280 320 364 411 457 509 560 609 667 720 777"]
+        , [0.650, 1 / 20, 0.950, "79 102 130 157 192 225 267 306 355 401 446 501 556 609 670 725 786"]] {
+        c := RODS["Pinion's Aria"](0.3), early := last := 9
+        if f[1]
+            c.latest := {speed: f[1], seen: 9, land: f[3] - 1}
+        for y in StrSplit(f[4], " ") {
+            now := (A_Index - 1) * f[2], c.Follow([[0.47, InPicture(RODS["Pinion's Aria"], y / 1080)]], now)
+            if c.notes[1].falls {
+                last := c.notes[1].land - f[3]
+                if f[3] - now > 0.38
+                    early := last
+            }
+        }
+        Check(Format("Pinion's Aria, landing of a recorded note: {:+.3f} s off 0.4 s before, {:+.3f} s at the last look", early, last), Abs(early) < 0.05 && Abs(last) < 0.03)
+    }
+    for places in [[0.3, 0.8], [0.5, 0.5]] {     ; the 9th and 10th note land at 1.6 and 2.57 s: both are on the screen for a moment
+        c := RODS["Pinion's Aria"](0.3), off := ""
+        loop 85 {
+            now := A_Index / 60, seen := []
+            for i, lands in [1.6, 2.57]
+                if (y := InPicture(RODS["Pinion's Aria"], NoteHeight(i + 8, lands - now))) > 0.06 && y < 0.98 && NoteSpeed(i + 8) * (lands - now) < 0.98
+                    seen.Push([places[i], y])
+            c.now := now, c.Follow(Mod(A_Index, 2) ? seen : [], now)
+        }
+        for n in c.notes
+            off .= n.falls ? Format("{:+.3f} ", n.land - (A_Index = 1 ? 1.6 : 2.57)) : "none "
+        got := StrSplit(Trim(off), " ")
+        Check("Pinion's Aria, two notes at once" (places[1] = places[2] ? ", one above the other" : "") ", landings off by (s): " off
+            , got.Length = 2 && IsNumber(got[1]) && IsNumber(got[2]) && Abs(got[1]) < 0.02 && Abs(got[2]) < 0.06)
+    }
+
+    ; A glow at one end makes the bar look longer: up to 0.05 at its right end while it goes left, for 0.4 s.
+    c := RODS["Pinion's Aria"](0.1), x := 0.7, v := 0.0, worst := 0.0, c.a := 2.0, c.lag := 0.0, c.DefineProp("Aim", {Call: (me, f, lo) => 0.3})
+    loop 60 {
+        c.SetWidth(0.1 + (more := A_Index > 15 && A_Index < 40 ? Min(0.05, (A_Index - 15) * 0.008) : 0)), u := c.Step(0.5, x + more / 2, 1 / 60) ? 1 : -1
+        worst := Max(worst, A_Index > 5 ? Abs(c.x - x) : 0), x += v / 60 + u / 3600, v += 2 * u / 60
+    }
+    Check("Pinion's Aria, a glow at one end does not move the bar: at most " Round(worst, 3) " off", worst < 0.012)
+
+    ; In Resonance it goes from note to note, but away from an attack first (option for the Legionnaire Lamprey).
+    Pushes(guard) {                              ; how often it pushes right in 0.4 s, with a note on the left
+        c := RODS["Pinion's Aria"](0.2), c.row := 7, c.guard := guard, n := 0
+        loop 40 {
+            now := A_Index / 60, c.now := now, c.Follow([[0.2, InPicture(RODS["Pinion's Aria"], NoteHeight(8, 1.4 - now))]], now)
+            n += A_Index > 16 && c.Step(0.5, 0.5, 1 / 60)
+        }
+        return n
+    }
+    a := Pushes(""), b := Pushes({Steer: (me, ctl, want, lo) => 0.9}), c := Pushes({Steer: (me, ctl, want, lo) => want})
+    Check("Pinion's Aria, goes left to a note (" a " of 24 pushes right), right if that dodges an attack (" b "), left if none is near (" c ")", a < 8 && b > 16 && c = a)
+
+    ; How long clicks take is measured in the fight. Returns what it says at the end of one.
+    LearnedDelay(seconds) {
+        global SENT
+        rod := RODS["Pinion's Aria"], kept := "", kind := {TOP: rod.TOP, BOTTOM: rod.BOTTOM}, was := SENT, SENT := seconds
+        kind.DefineProp("Call", {Call: (me, width) => kept := rod(width)})
+        o := Fight(kind, "Pinion", 0.3, 0.3, 1, 0.01, 5), SENT := was
+        return [kept.lag, o[1]]
+    }
+    for ms in [33, 60, 90] {
+        got := LearnedDelay(ms / 1000)
+        Check("Pinion's Aria, a click takes " ms " ms, learned " Round(1000 * got[1]) " ms in " Round(got[2]) " s", Abs(1000 * got[1] - ms) < 13)
+    }
+}
+class MarkerGone extends PinionsAria {
+    Look(area, now) => 0
+}
+class MarkerGoneOther extends ReelController {
+}
+if ONLY = "" || ONLY = "Pinion's Aria" {         ; the real Reel() with a made-up screen and clock, and without input
+    ; The marker is gone for a while from second 3 on, the bar stays. Returns how long it went on steering, if the
+    ; button was up at the end of that time, and how long the fight was.
+    Hide(kind, long) {
+        global rodPlay := kind, barWidth
+        T := 0.0, steered := 0.0, down := up := false, shot := Grab.Prototype.GetOwnPropDesc("Shot")
+        Track(me, area, &fish, &left, &right, &arrow) {
+            fish := T > 6 || T > 3 && T < 3 + long ? "" : 0.7, left := 0.35, right := 0.65, arrow := ""
+            if fish = "" && T < 6
+                up := !down
+        }
+        Step(me, fish, bar, dt) {
+            if T > 3 && T < 3 + long
+                steered := T - 3
+            return kind.Prototype.base.Step.Call(me, fish, bar, dt)
+        }
+        kind.DefineProp("Track", {Call: Track}), kind.Prototype.DefineProp("Step", {Call: Step}), Grab.Prototype.DefineProp("Shot", {Call: (me) => me.t := T})
+        for name, does in Map("Active", (*) => true, "Status", (*) => 0, "Note", (*) => 0, "Clock", (*) => T, "Pause1", (*) => T += 0.002, "MouseHold", (me, d) => down := d)
+            %name%.DefineProp("Call", {Call: does})
+        Reel()
+        for name in ["Active", "Status", "Note", "Clock", "Pause1", "MouseHold"]
+            %name%.DeleteProp("Call")
+        Grab.Prototype.DefineProp("Shot", shot), rodPlay := ReelController, barWidth := ""
+        return [steered, up, T]
+    }
+    a := Hide(MarkerGone, 0.25), b := Hide(MarkerGone, 0.6), c := Hide(MarkerGoneOther, 0.25)
+    Check("Pinion's Aria, marker hidden for 0.25 s: steers for " Round(a[1], 2) " s of it and reels on until " Round(a[3], 1), a[1] > 0.22 && a[3] > 6.5)
+    Check("Pinion's Aria, hidden for longer: lets go after " Round(b[1], 2) " s, reels on when it is back until " Round(b[3], 1), b[1] > 0.25 && b[1] < 0.31 && b[2] && b[3] > 6.5)
+    Check("other rods: let go when the marker is hidden", !c[1] && c[2] && c[3] > 6.5)
+
+    ; A fish as restless as they get, with next to no progress of its own, such as Witherbloom.
+    EDGE := 0.03, s := Many(RODS["Pinion's Aria"], "Pinion", 0.2, 0.3, 1.05, 0.0065), EDGE := 0.0
+    Check(Format("Pinion's Aria, a very hard fish: {:.1f} s, landed {:.0f}%, {:.2f}% of the notes, all of them in {:.0f}% of the fights", s[1], 100 * s[2], 100 * s[4] / s[5], 100 * s[6]), s[2] > 0.95 && s[6] > 0.9)
 }
 global REAL := [
     ["Oppressor", 0x0F1115, "627183 4E5966 637685 6F8293 56626F 353E46 1B1B1F", "ABBAD5 A3B9D2 9DB7C7 9CAFC1 9AADBD 8A9EB1 8193A1 717F8F 6A757F 67727C 68717A 686E78 646F78"]
@@ -484,6 +638,71 @@ if ONLY = "" || ONLY = "Oppressor" {             ; white corners close in around
     }
     Check("Oppressor, the corners: " got, RegExMatch(got, "^300:14[345] 300:(99|100) 300:(59|60) $"))
     Check("Oppressor, no corners", !c.Corners(Canvas(780, 66)))
+}
+if ONLY = "" || ONLY = "Legionnaire Lamprey" {   ; drawn attacks, then many fights with and without dodging
+    Track() {
+        pic := Canvas(780, 110), pic.Rect(0, 0, 780, 110, 0x504858), pic.Rect(0, 34, 780, 42, 0x101010), pic.Rect(200, 34, 240, 42, 0xFFFFFF)
+        return pic
+    }
+    pic := Track(), pic.Rect(560, 11, 4, 100, 0xA02020), pic.Rect(550, 86, 24, 4, 0xA02020)
+    z := Lamprey.Swords(pic, 55, false), Check("Lamprey, a red sword on the track", z.Length = 1 && Abs(z[1] - 562 / 780) < 0.006)
+    for under in [0xFFFFFF, 0x101010, 0x554397] {
+        mix := 0
+        for k in [16, 8, 0]
+            mix |= Round(0.7 * (0xDE6C40 >> k & 255) + 0.3 * (under >> k & 255)) << k
+        pic := Track(), pic.Rect(300, 34, 45, 42, mix), z := Lamprey.Fields(pic, 55)
+        Check(Format("Lamprey, an orange field on {:06X}", under), z.Length = 1 && Abs(z[1] - 322 / 780) < 0.006)
+    }
+    pic := Track(), Check("Lamprey, nothing on a normal track", !Lamprey.Swords(pic, 55, false).Length && !Lamprey.Fields(pic, 55).Length)
+    pic := Canvas(780, 216), pic.Rect(0, 0, 780, 216, 0x302028), pic.Rect(0, 80, 780, 38, 0x0C0809), pic.Rect(300, 80, 78, 38, 0xFFFFFF)
+    pic.Rect(0, 124, 780, 20, 0x2C0610), pic.Rect(0, 124, 546, 20, 0x8E1828), mid := Lamprey.Find(pic), b := mid = "" ? "" : Lamprey.Bar(pic, mid)
+    Check("Lamprey, the boss fight is recognised", mid != "" && b && Abs(b[1] - 300 / 780) < 0.01 && Abs(b[2] - 378 / 780) < 0.01 && Abs(Lamprey.Life(pic, mid) - 0.7) < 0.01)
+
+    ; The bar moves as in the game; an attack every "every" seconds, 1 s of warning. Returns hits, attacks, share with the fish on the bar.
+    Attacked(boss, width, every, dodges, accel) {
+        hits := all := on := n := 0
+        loop 12 {
+            ctl := ReelController(width), guard := Lamprey(boss), b := 0.5, v := 0.0, t := 0.0, f := goal := 0.5, next := 1.5, list := [], keys := [0, 0, 0], u := false
+            if dodges
+                ctl.guard := guard
+            while t < 60 {
+                t += 1 / 60, keys.Push(u), k := keys.RemoveAt(1), v += (k ? accel : -accel) / 60, b += v / 60
+                if b < width / 2
+                    b := width / 2, v := -0.3 * v
+                if b > 1 - width / 2
+                    b := 1 - width / 2, v := -0.3 * v
+                if Random() < 0.6 / 60
+                    goal := Clamp(f + Random(-0.35, 0.35), 0.05, 0.95)
+                f += (goal - f) * 1.5 / 60
+                if t > next
+                    next := t + every * Random(0.6, 1.4), list.Push({kind: Random() < 0.5 ? "sword" : "spear", x: Random(0.05, 0.95), t: t, way: Random() < 0.5 ? -1 : 1, hit: false}), all++
+                guard.now := t
+                for a in list {
+                    age := t - a.t
+                    if age > 0.05 && age < 1
+                        guard.Add(a.kind, a.x, t, t + Lamprey.WARN)
+                    if !a.hit && age >= 1 && age < 1.15 {
+                        from := a.kind = "spear" ? a.x - 0.028 : a.x + Min(0, 0.1 * a.way), to := a.kind = "spear" ? a.x + 0.028 : a.x + Max(0, 0.1 * a.way)
+                        if b + width / 2 > from && b - width / 2 < to
+                            a.hit := true, hits++
+                    }
+                }
+                i := guard.list.Length
+                while i > 0 {
+                    if t - guard.list[i].seen > 0.5
+                        guard.list.RemoveAt(i)
+                    i--
+                }
+                on += Abs(f - b) < width / 2, n++, u := ctl.Step(boss ? Lamprey.HOME : f, b, 1 / 60)
+            }
+        }
+        return [hits, all, on / n]
+    }
+    for set in [[true, 0.1, 2.5, 1], [true, 0.1, 1.3, 1], [true, 0.1, 0.8, 1], [true, 0.1, 1.3, 0.65], [false, 0.3, 3, 1], [false, 0.3, 3, 2], [false, 0.4, 3, 1.5]] {
+        x := Attacked(set[1], set[2], set[3], false, set[4]), y := Attacked(set[1], set[2], set[3], true, set[4])
+        Check(Format("Lamprey, {}, bar {:.1f}, attack every {:.1f} s, accel {:.2f}: hits {} of {} without, {} of {} with dodging; fish on the bar {}% and {}%", set[1] ? "boss" : "catch", set[2], set[3], set[4]
+            , x[1], x[2], y[1], y[2], Round(100 * x[3]), Round(100 * y[3])), y[1] / y[2] < 0.6 * x[1] / x[2])
+    }
 }
 if ONLY = "" || ONLY = "Lines" {                 ; any colours at all
     rodPlay := ReelController, useLines := true, CONTROL := 0.1, barWidth := "", wrong := ""
